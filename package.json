@@ -60,7 +60,7 @@
     "use-debounce": "10.0.6",
     "usehooks-ts": "3.1.1",
     "vaul": "1.1.2",
-    "viem": "2.38.5",
+    "viem": "2.54.0",
     "wagmi": "2.19.5",
     "zod": "4.6.6"
   },
@@ -113,7 +113,11 @@
       "socket.io-parser@>=4 <4.2.7": "4.2.7",
       "source-map-js@>=1 <1.2.2": "1.2.2",
       "ws@>=8 <8.21.3": "8.21.3",
-      "ws@>=7 <7.5.13": "7.5.13"
+      "ws@>=7 <7.5.13": "7.5.13",
+      "viem@>=2 <2.54.0": "2.54.0",
+      "zod@>=3 <4": "4.6.6",
+      "@wagmi/connectors@6.2.0>@walletconnect/ethereum-provider": "2.23.10",
+      "@walletconnect/universal-provider@2.23.7": "2.23.10"
     }
   }
 }
