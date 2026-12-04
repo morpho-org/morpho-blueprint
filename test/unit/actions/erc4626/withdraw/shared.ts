@@ -141,7 +141,7 @@ export async function runErc4626WithdrawTest({
     // Gas is free in executeAction, so the native balance moves by exactly the unwrapped amount.
     // The wallet must receive as native assets exactly what the vault paid out, and keep its wrapped balance untouched.
     const withdrawnAssets = getWithdrawnAssets(logs, vaultAddress, testAccountAddress);
-    expect(withdrawnAssets).toBeGreaterThan(0n);
+    expect(withdrawnAssets).toBeGreaterThanOrEqual(expectedWithdrawnAssets - 1n);
     expect(afterExecutionSnapshot.walletNativeAssetBalance).toEqual(
       beforeExecutionSnapshot.walletNativeAssetBalance + withdrawnAssets,
     );
