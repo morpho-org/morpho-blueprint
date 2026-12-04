@@ -32,8 +32,11 @@ function transferLog(token: Address, from: Address, to: Address, value: bigint) 
   } as unknown as Log;
 }
 
-function receiptWithLogs(logs: Log[]) {
-  return { status: "success", logs } as unknown as TransactionReceipt;
+function receiptWithLogs(
+  logs: Log[],
+  { from = accountAddress, to = otherAddress }: { from?: Address; to?: Address } = {},
+) {
+  return { status: "success", from, to, logs } as unknown as TransactionReceipt;
 }
 
 function unwrapAmount(request: TransactionRequest) {
@@ -72,5 +75,23 @@ describe("withdrawAndUnwrapTransactionRequests", () => {
     withdraw.onReceipt?.(receiptWithLogs([transferLog(otherToken, otherAddress, accountAddress, parseEther("3"))]));
 
     expect(unwrap.tx).toThrow(UserFacingError);
+  });
+
+  test("does not unwrap from the receipt of a transaction that replaced the withdraw", () => {
+    const payout = [transferLog(wrappedNativeAssetAddress, otherAddress, accountAddress, parseEther("1.5"))];
+    for (const receipt of [
+      receiptWithLogs(payout, { to: otherToken }),
+      receiptWithLogs(payout, { from: otherAddress }),
+      receiptWithLogs(payout, { to: null as unknown as Address }),
+    ]) {
+      const [withdraw, unwrap] = withdrawAndUnwrapTransactionRequests({
+        withdrawRequest,
+        wrappedNativeAssetAddress,
+        accountAddress,
+      });
+      withdraw.onReceipt?.(receipt);
+
+      expect(unwrap.tx).toThrow(UserFacingError);
+    }
   });
 });

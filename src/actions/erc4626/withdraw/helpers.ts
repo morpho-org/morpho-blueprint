@@ -137,7 +137,7 @@ export function getNetTokenAmountReceived(logs: Log[], tokenAddress: Address, ac
  *
  * The unwrap amount comes from the withdraw's own receipt, so a share price move between build and execution can't make it
  * revert or leave dust, and wrapped native assets already in the wallet are never unwrapped.
- * If that receipt is missing or shows nothing received, the unwrap request throws instead of guessing an amount,
+ * If that receipt is missing, isn't for the withdraw (sender or target differ), or shows nothing received, the unwrap request throws instead of guessing an amount,
  * and the withdrawn assets stay wrapped in the wallet.
  */
 export function withdrawAndUnwrapTransactionRequests({
@@ -155,7 +155,14 @@ export function withdrawAndUnwrapTransactionRequests({
     {
       ...withdrawRequest,
       onReceipt: (receipt) => {
-        receivedAmount = getNetTokenAmountReceived(receipt.logs, wrappedNativeAssetAddress, accountAddress);
+        // A wallet can replace the withdraw with a different transaction under the same nonce and report that one's receipt
+        const isWithdrawReceipt =
+          receipt.to !== null &&
+          isAddressEqual(receipt.to, withdrawRequest.tx().to) &&
+          isAddressEqual(receipt.from, accountAddress);
+        receivedAmount = isWithdrawReceipt
+          ? getNetTokenAmountReceived(receipt.logs, wrappedNativeAssetAddress, accountAddress)
+          : undefined;
       },
     },
     {
