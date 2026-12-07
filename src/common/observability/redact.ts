@@ -33,6 +33,8 @@ const RPC_URL_ENV_VAR_PATTERN = /RPC_URL/i;
 const SECRET_QUERY_PARAM_PATTERN = /key|token|secret|auth|password|passwd|pwd/i;
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>()]+/gi;
+// A URL's scheme and authority: everything before its path, query or fragment.
+const URL_AUTHORITY_PATTERN = /[a-z][a-z\d+.-]*:\/\/[^/?#\s"'<>()]*/gi;
 
 // Deep structures are bounded rather than trusted: a serialized error can carry a `cause` chain.
 const MAX_REDACT_DEPTH = 6;
@@ -168,9 +170,9 @@ function replacePaths(text: string, paths: RegExp[]): string {
 }
 
 /**
- * Redact configured paths. Inside a URL only its pathname is rewritten: a path can also occur in
- * the authority (`/mainnet` in `https://mainnet.rpc.example/mainnet`), and rewriting it there
- * would leave a URL that no longer parses, so its query would skip the query scrubber.
+ * Redact configured paths everywhere except inside a URL's scheme and authority. A path can also
+ * occur there (`/mainnet` in `https://mainnet.rpc.example/mainnet`), and rewriting it would leave a
+ * URL that no longer parses, so its query would skip the query scrubber.
  */
 function redactPaths(text: string, paths: RegExp[]): string {
   if (paths.length === 0) {
@@ -179,28 +181,11 @@ function redactPaths(text: string, paths: RegExp[]): string {
 
   let result = "";
   let last = 0;
-  for (const match of text.matchAll(URL_PATTERN)) {
-    result += replacePaths(text.slice(last, match.index), paths);
-    result += redactUrlPath(match[0], paths);
+  for (const match of text.matchAll(URL_AUTHORITY_PATTERN)) {
+    result += replacePaths(text.slice(last, match.index), paths) + match[0];
     last = match.index + match[0].length;
   }
   return result + replacePaths(text.slice(last), paths);
-}
-
-function redactUrlPath(match: string, paths: RegExp[]): string {
-  let url: URL;
-  try {
-    url = new URL(match);
-  } catch {
-    return replacePaths(match, paths);
-  }
-
-  const pathname = replacePaths(url.pathname, paths);
-  if (pathname === url.pathname) {
-    return match;
-  }
-  url.pathname = pathname;
-  return url.toString();
 }
 
 function redactSecretQueryParams(text: string): string {

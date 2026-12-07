@@ -66,7 +66,7 @@ describe("redactSecrets", () => {
     expect(redactSecrets("POST /v2/demo%2fbar%3AKEY12345 failed")).toBe("POST /[redacted] failed");
   });
 
-  test("rewrites only the pathname of a URL whose host contains the configured path", () => {
+  test("leaves the host alone when it contains the configured path", () => {
     setEnv("MAINNET_RPC_URL_1", "https://mainnet.rpc.example/mainnet?token=configured-token-value");
 
     const redacted = redactSecrets(
@@ -75,6 +75,21 @@ describe("redactSecrets", () => {
 
     expect(redacted).not.toContain("other-token-value");
     expect(redacted).toBe("POST https://mainnet.rpc.example/[redacted]?network=base&token=redacted failed");
+  });
+
+  test("strips the path from a URL's raw path, query values and fragment, and matches it literally", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/tenant(a)/KEY12345?network=mainnet");
+
+    expect(redactSecrets("POST https://rpc.example.test/v2/tenant(a)/KEY12345 failed")).toBe(
+      "POST https://rpc.example.test/[redacted] failed",
+    );
+    expect(redactSecrets("POST https://rpc.example.test/v2/tenant(a)/KEY12345/../health failed")).toBe(
+      "POST https://rpc.example.test/[redacted]/../health failed",
+    );
+    expect(
+      redactSecrets("GET https://proxy.example.test/health?upstream=/v2/tenant(a)/KEY12345#/v2/tenant(a)/KEY12345"),
+    ).toBe("GET https://proxy.example.test/health?upstream=/[redacted]#/[redacted]");
+    expect(redactSecrets("POST /v2/tenanta/KEY12345 failed")).toBe("POST /v2/tenanta/KEY12345 failed");
   });
 
   test("strips a bare credential env value wherever it appears", () => {
