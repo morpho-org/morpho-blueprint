@@ -88,6 +88,8 @@ export type VaultV2Allocation = Erc4626VaultAdapter | MarketV1Adapter;
 /** One market a summary's market adapter holds, with what the exposure tooltip reads. */
 export interface VaultV2CollateralMarketCap {
   allocation: { usd: number | null };
+  /** This market's share of the vault's total assets, in [0, 1]. */
+  vaultSupplyShare: number;
   market: { collateralAsset: { icon: string | null; name: string; symbol: string } | null };
 }
 

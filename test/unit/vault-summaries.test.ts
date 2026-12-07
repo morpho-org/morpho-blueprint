@@ -545,13 +545,15 @@ describe("getVaultSummaries (vault V2 from Core REST)", () => {
           marketCaps: [
             {
               allocation: { usd: 3 },
+              vaultSupplyShare: 0.6,
               market: { collateralAsset: { icon: "https://cdn/wbtc.svg", name: "Wrapped BTC", symbol: "WBTC" } },
             },
             {
               allocation: { usd: 1 },
+              vaultSupplyShare: 0.2,
               market: { collateralAsset: { icon: "https://cdn/wbtc.svg", name: "Wrapped BTC", symbol: "WBTC" } },
             },
-            { allocation: { usd: 0.5 }, market: { collateralAsset: null } },
+            { allocation: { usd: 0.5 }, vaultSupplyShare: 0.1, market: { collateralAsset: null } },
           ],
         },
       ]);
@@ -569,6 +571,52 @@ describe("getVaultSummaries (vault V2 from Core REST)", () => {
       expect(read?.summary.allocations).toEqual([]);
       expect(calls.map((call) => call.path)).not.toContain(`/v0/vaults-v2/1:${vault(1)}/allocations`);
       expect(calls.map((call) => call.path)).not.toContain("/v0/blue/markets");
+    });
+
+    it("keeps each share without a USD price for the vault asset", async () => {
+      routes.set(`/v0/tokens/1:${USDC}/price`, { data: { price: null } });
+
+      const [summary] = await load();
+
+      const caps = summary?.__typename === "MorphoVaultV2" ? summary.allocations : [];
+      expect(caps.flatMap((adapter) => ("marketCaps" in adapter ? adapter.marketCaps : []))).toEqual([
+        expect.objectContaining({ allocation: { usd: null }, vaultSupplyShare: 0.6 }),
+        expect.objectContaining({ allocation: { usd: null }, vaultSupplyShare: 0.2 }),
+        expect.objectContaining({ allocation: { usd: null }, vaultSupplyShare: 0.1 }),
+      ]);
+    });
+
+    it("leaves out only the markets whose collateral token fails to load", async () => {
+      routes.set(`/v0/vaults-v2/1:${vault(2)}/allocations`, {
+        data: {
+          allocations: [
+            {
+              adapter_address: ADAPTER,
+              adapter_kind: "morpho_market_v1",
+              target: { type: "blue_market" },
+              caps: [marketCap(UNALLOCATED_MARKET, "1000000", "1000000")],
+            },
+          ],
+        },
+      });
+      lists.set("/v0/blue/markets", [
+        ...((lists.get("/v0/blue/markets") as unknown[]) ?? []),
+        { chain_id: 1, market_id: UNALLOCATED_MARKET, collateral_token: MORPHO_TOKEN },
+      ]);
+      routes.set(`/v0/tokens/1:${MORPHO_TOKEN}`, new Error("Morpho REST 503"));
+
+      const summaries = await load();
+
+      const collaterals = summaries.map((summary) =>
+        summary.__typename === "MorphoVaultV2"
+          ? summary.allocations.flatMap((adapter) =>
+              "marketCaps" in adapter
+                ? adapter.marketCaps.map((cap) => cap.market.collateralAsset?.symbol ?? null)
+                : [],
+            )
+          : [],
+      );
+      expect(collaterals).toEqual([["WBTC", "WBTC", null], []]);
     });
 
     it("keeps the rows with no exposure when the reads fail", async () => {

@@ -276,6 +276,7 @@ async function getVaultV2Summaries(
       exposure?.collateralsByChain.get(read.chainId) ?? new Map(),
       decimals,
       read.priceUsd,
+      state.total_assets,
     );
     return [
       {
@@ -312,8 +313,13 @@ async function getMarketCollaterals(
     roots.flat().map(async (root) => {
       if (root.chain_id !== chainId) return;
       const collateral = getAddress(root.collateral_token);
-      const token = collateral === zeroAddress ? null : await tokenOf(chainId, collateral);
-      if (collateral === zeroAddress || token) collaterals.set(root.market_id.toLowerCase(), token);
+      if (collateral === zeroAddress) {
+        collaterals.set(root.market_id.toLowerCase(), null);
+        return;
+      }
+      // A token REST fails to describe leaves only its own markets out, not every vault's on the chain.
+      const { data: token } = await tryCatch(tokenOf(chainId, collateral));
+      if (token) collaterals.set(root.market_id.toLowerCase(), token);
     }),
   );
   return collaterals;

@@ -206,16 +206,19 @@ export function toMorphoVaultV1Details(
 
 /**
  * The earn-table exposure of a vault V2: each market adapter with the markets it holds, at the
- * accrued amounts the vault page's breakdown shows, priced at the vault asset's price. A market
- * missing from `collateralByMarket` (REST could not describe it) is left out. Vault adapters are not
- * expanded: the summary reads no underlying vault.
+ * accrued amounts the vault page's breakdown shows, priced at the vault asset's price. Each share is
+ * taken of `totalRaw` in the asset itself, so it holds without a price. A market missing from
+ * `collateralByMarket` (REST could not describe it) is left out. Vault adapters are not expanded:
+ * the summary reads no underlying vault.
  */
 export function toRestVaultV2CollateralAllocations(
   adapters: RestVaultV2Allocations["data"]["allocations"],
   collateralByMarket: ReadonlyMap<string, TokenInfo | null>,
   decimals: number,
   priceUsd: number | null,
+  totalRaw: BigIntish,
 ): VaultV2CollateralAllocation[] {
+  const total = descale(totalRaw, decimals);
   return adapters.flatMap((adapter) =>
     matchRestVaultV2Adapter<VaultV2CollateralAllocation[]>(adapter, {
       marketV1: () => [
@@ -230,6 +233,7 @@ export function toRestVaultV2CollateralAllocations(
             return [
               {
                 allocation: { usd: usdOf(assets, decimals, priceUsd) },
+                vaultSupplyShare: total > 0 ? descale(assets, decimals) / total : 0,
                 market: {
                   collateralAsset: collateral && {
                     icon: collateral.icon,
