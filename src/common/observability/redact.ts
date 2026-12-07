@@ -33,8 +33,8 @@ const RPC_URL_ENV_VAR_PATTERN = /RPC_URL/i;
 const SECRET_QUERY_PARAM_PATTERN = /key|token|secret|auth|password|passwd|pwd/i;
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>()]+/gi;
-// A URL's scheme and authority: everything before its path, query or fragment.
-const URL_AUTHORITY_PATTERN = /[a-z][a-z\d+.-]*:\/\/[^/?#\s"'<>()]*/gi;
+// Characters that end a URL's authority, or the URL itself.
+const AUTHORITY_END = new Set(["/", "\\", "?", "#", " ", "\t", "\n", "\r", '"', "'", "<", ">", "(", ")"]);
 
 // Deep structures are bounded rather than trusted: a serialized error can carry a `cause` chain.
 const MAX_REDACT_DEPTH = 6;
@@ -57,10 +57,10 @@ function credentialTail(value: string): string | undefined {
 }
 
 /**
- * Patterns for a configured path as it may appear in text: as configured, percent-decoded, and
+ * Regex sources for a configured path as it may appear in text: as configured, percent-decoded, and
  * without a trailing slash. Hex digits in a `%xx` escape match in either case.
  */
-function pathPatterns(pathname: string): RegExp[] {
+function pathSources(pathname: string): string[] {
   let decoded = pathname;
   try {
     decoded = decodeURIComponent(pathname);
@@ -70,12 +70,11 @@ function pathPatterns(pathname: string): RegExp[] {
   const forms = new Set([pathname, decoded].flatMap((path) => [path, path.replace(/\/+$/, "")]));
   return [...forms]
     .filter((path) => path.length >= MIN_SECRET_LENGTH)
-    .map((path) => {
-      const source = path
+    .map((path) =>
+      path
         .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-        .replace(/%([0-9a-f])([0-9a-f])/gi, (_, high: string, low: string) => `%${hexDigit(high)}${hexDigit(low)}`);
-      return new RegExp(source, "g");
-    });
+        .replace(/%([0-9a-f])([0-9a-f])/gi, (_, high: string, low: string) => `%${hexDigit(high)}${hexDigit(low)}`),
+    );
 }
 
 function hexDigit(digit: string): string {
@@ -93,15 +92,15 @@ interface Secret {
  * Recomputed per call rather than memoized: this only runs on failure paths, and `process.env` is
  * mutated by tests and by `dotenv` loading after module evaluation.
  */
-function collectEnvSecrets(): { secrets: Secret[]; paths: RegExp[] } {
+function collectEnvSecrets(): { secrets: Secret[]; paths: RegExp | undefined } {
   const secrets: Secret[] = [];
-  const paths: RegExp[] = [];
+  const paths: string[] = [];
 
   // This module is reachable from isomorphic code (`fetch.ts`), and the browser has no real
   // environment to read. There are no secrets to strip there — the bundle only ever carries
   // `NEXT_PUBLIC_*` values, which are excluded below anyway.
   if (typeof process === "undefined" || !process.env) {
-    return { secrets, paths };
+    return { secrets, paths: undefined };
   }
 
   const push = (value: string | undefined, replacement: string) => {
@@ -145,7 +144,7 @@ function collectEnvSecrets(): { secrets: Secret[]; paths: RegExp[] } {
       // matches neither form above. Applied after every literal, so a URL without a query, whose
       // tail is its path, keeps the tail's replacement.
       if (url) {
-        paths.push(...pathPatterns(url.pathname));
+        paths.push(...pathSources(url.pathname));
       }
       continue;
     }
@@ -160,32 +159,55 @@ function collectEnvSecrets(): { secrets: Secret[]; paths: RegExp[] } {
 
   // Longest first, so a secret that contains a shorter one is replaced whole rather than in pieces.
   secrets.sort((a, b) => b.value.length - a.value.length);
-  // Same for paths; the length of a pattern's source tracks the length of the path it matches.
-  paths.sort((a, b) => b.source.length - a.source.length);
-  return { secrets, paths };
-}
-
-function replacePaths(text: string, paths: RegExp[]): string {
-  return paths.reduce((result, pattern) => result.replace(pattern, REDACTED_PATH), text);
+  // Same for paths: one alternation, which takes the first alternative that matches at a position.
+  // A source's length tracks the length of the path it matches.
+  paths.sort((a, b) => b.length - a.length);
+  return { secrets, paths: paths.length > 0 ? new RegExp(paths.join("|"), "g") : undefined };
 }
 
 /**
- * Redact configured paths everywhere except inside a URL's scheme and authority. A path can also
- * occur there (`/mainnet` in `https://mainnet.rpc.example/mainnet`), and rewriting it would leave a
- * URL that no longer parses, so its query would skip the query scrubber.
+ * The ranges of text holding a URL's host, each from the slashes after `://` to the end of the
+ * authority. Found with a linear scan rather than a scheme regex, which backtracks quadratically on
+ * long runs of letters.
  */
-function redactPaths(text: string, paths: RegExp[]): string {
-  if (paths.length === 0) {
+function authorityRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let index = text.indexOf("://");
+  while (index !== -1) {
+    const start = index + 1;
+    let end = index + 3;
+    // WHATWG skips extra slashes before the host (`https:////host`).
+    while (end < text.length && (text[end] === "/" || text[end] === "\\")) {
+      end++;
+    }
+    while (end < text.length && !AUTHORITY_END.has(text[end] ?? "")) {
+      end++;
+    }
+    ranges.push([start, end]);
+    index = text.indexOf("://", end);
+  }
+  return ranges;
+}
+
+/**
+ * Redact configured paths, except a match that starts in a URL's host. A path can also occur there
+ * (`/mainnet` in `https://mainnet.rpc.example/mainnet`), and rewriting it would leave a URL that no
+ * longer parses. The replacement keeps its leading slash, so the URL around it still parses.
+ */
+function redactPaths(text: string, paths: RegExp | undefined): string {
+  if (!paths) {
     return text;
   }
-
-  let result = "";
-  let last = 0;
-  for (const match of text.matchAll(URL_AUTHORITY_PATTERN)) {
-    result += replacePaths(text.slice(last, match.index), paths) + match[0];
-    last = match.index + match[0].length;
-  }
-  return result + replacePaths(text.slice(last), paths);
+  const ranges = authorityRanges(text);
+  // Matches arrive in order, so one cursor walks the ranges alongside them.
+  let next = 0;
+  return text.replace(paths, (match, offset: number) => {
+    while (next < ranges.length && (ranges[next]?.[1] ?? 0) <= offset) {
+      next++;
+    }
+    const range = ranges[next];
+    return range && offset >= range[0] ? match : REDACTED_PATH;
+  });
 }
 
 function redactSecretQueryParams(text: string): string {
@@ -228,7 +250,9 @@ export function createRedactor(): Redactor {
     for (const { value, replacement } of secrets) {
       redacted = redacted.split(value).join(replacement);
     }
-    return redactSecretQueryParams(redactPaths(redacted, paths));
+    // Query credentials are scrubbed on both sides of the path pass: a decoded path can contain the
+    // `?` that starts a query, and replacing it would hide that query from the scrubber.
+    return redactSecretQueryParams(redactPaths(redactSecretQueryParams(redacted), paths));
   };
 }
 

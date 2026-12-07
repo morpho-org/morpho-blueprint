@@ -92,6 +92,37 @@ describe("redactSecrets", () => {
     expect(redactSecrets("POST /v2/tenanta/KEY12345 failed")).toBe("POST /v2/tenanta/KEY12345 failed");
   });
 
+  test("finds the host after extra slashes, and keeps a decoded path from hiding the query", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://mainnet.rpc.example/mainnet?token=configured-token-value");
+
+    // The query scrubber rebuilds the URL, which drops the extra slashes.
+    expect(redactSecrets("POST https:////mainnet.rpc.example/mainnet?token=other-token-value failed")).toBe(
+      "POST https://mainnet.rpc.example/[redacted]?token=redacted failed",
+    );
+
+    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/demo%3Fkey%3D12345?network=mainnet");
+
+    expect(redactSecrets("GET https://rpc.example.test/v2/demo?key=12345&token=other-token-value")).not.toContain(
+      "other-token-value",
+    );
+  });
+
+  test("strips a configured path that contains a nested URL", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/forward/https://target.example/KEY12345?network=mainnet");
+
+    expect(redactSecrets("POST /forward/https://target.example/KEY12345 failed")).toBe("POST /[redacted] failed");
+  });
+
+  test("redacts a long run of letters in linear time", () => {
+    setEnv("MAINNET_RPC_URL_1", `${ALCHEMY_URL}?network=mainnet`);
+    const text = "x".repeat(200_000);
+
+    const start = performance.now();
+    expect(redactSecrets(text)).toBe(text);
+    // A backtracking scheme match took tens of seconds on this input.
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
   test("strips a bare credential env value wherever it appears", () => {
     setEnv("MORPHO_API_KEY", "super-secret-api-key-value");
 
