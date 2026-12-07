@@ -75,6 +75,40 @@ describe("extractVaultCollateral", () => {
       null,
     );
 
-    expect(extractVaultCollateral(vault)).toEqual([{ ...WBTC, supplyUsd: 0, vaultSupplyShare: 0.8 }]);
+    expect(extractVaultCollateral(vault)).toEqual([{ ...WBTC, supplyUsd: null, vaultSupplyShare: 0.8 }]);
+  });
+
+  it("reports an unknown USD exposure as unknown, not as zero", () => {
+    const vault = vaultV2([
+      {
+        __typename: "MarketV1Adapter",
+        marketCaps: [
+          { allocation: { usd: 300 }, vaultSupplyShare: 0.3, market: { collateralAsset: WBTC } },
+          { allocation: { usd: null }, vaultSupplyShare: 0.2, market: { collateralAsset: WBTC } },
+          { allocation: { usd: 500 }, vaultSupplyShare: 0.5, market: { collateralAsset: WSTETH } },
+        ],
+      },
+      {
+        __typename: "Erc4626VaultAdapter",
+        adapterCap: { allocation: { formatted: "50" } },
+        vault: {
+          __typename: "MorphoVault",
+          totalAssets: { formatted: "100" },
+          marketAllocations: [
+            {
+              enabled: true,
+              vaultSupplyShare: 1,
+              position: { supplyAmount: { usd: null } },
+              market: { collateralAsset: WSTETH },
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(extractVaultCollateral(vault)).toEqual([
+      { ...WBTC, supplyUsd: null, vaultSupplyShare: 0.5 },
+      { ...WSTETH, supplyUsd: null, vaultSupplyShare: 0.5 },
+    ]);
   });
 });
