@@ -40,12 +40,29 @@ describe("redactSecrets", () => {
   test("strips a path credential echoed without the query its configured URL carries", () => {
     setEnv("MAINNET_RPC_URL_1", `${ALCHEMY_URL}?network=mainnet`);
 
-    // An upstream 2xx with a non-JSON body that repeats the request path; `response.json()` copies
-    // part of that body into its SyntaxError, which is what reaches the log.
-    const redacted = redactSecrets(`Unexpected token 'P', "POST /v2/${ALCHEMY_KEY} not found" is not valid JSON`);
+    // A log line that repeats the request path, as an upstream error body can
+    const redacted = redactSecrets(`upstream said: POST /v2/${ALCHEMY_KEY} not found`);
 
     expect(redacted).not.toContain(ALCHEMY_KEY);
-    expect(redacted).toBe(`Unexpected token 'P', "POST [redacted] not found" is not valid JSON`);
+    expect(redacted).toBe("upstream said: POST /[redacted] not found");
+  });
+
+  test("still scrubs the query of a URL whose configured path was replaced", () => {
+    setEnv("MAINNET_RPC_URL_1", `${ALCHEMY_URL}?network=mainnet`);
+
+    const redacted = redactSecrets(`POST ${ALCHEMY_URL}?network=base&token=other-credential-value failed`);
+
+    expect(redacted).not.toContain(ALCHEMY_KEY);
+    expect(redacted).not.toContain("other-credential-value");
+    expect(redacted).toBe("POST https://eth-mainnet.g.alchemy.com/[redacted]?network=base&token=redacted failed");
+  });
+
+  test("strips the path when it is echoed decoded, with lowercase escapes, or without its trailing slash", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/demo%2FKEY12345/?network=mainnet");
+
+    expect(redactSecrets("POST /v2/demo/KEY12345 failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo%2FKEY12345 failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo%2fKEY12345/ failed")).toBe("POST /[redacted] failed");
   });
 
   test("strips a bare credential env value wherever it appears", () => {

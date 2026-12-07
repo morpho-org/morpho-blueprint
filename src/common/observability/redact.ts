@@ -9,6 +9,9 @@
 const REDACTED = "[redacted]";
 // URL query values are rewritten through `URLSearchParams`, which would percent-encode brackets.
 const REDACTED_QUERY_VALUE = "redacted";
+// Keeps the leading slash, so a URL whose path was replaced still parses and its query parameters
+// are still scrubbed below.
+const REDACTED_PATH = "/[redacted]";
 
 // Short values are not credentials, and redacting them would blank out unrelated substrings
 // (an env var set to "1" would rewrite every "1" in the payload).
@@ -49,6 +52,22 @@ function credentialTail(value: string): string | undefined {
   }
   const tail = `${url.pathname}${url.search}`;
   return tail.length >= MIN_SECRET_LENGTH ? tail : undefined;
+}
+
+/**
+ * A configured path as it may appear in text: as configured, with its escapes in either case,
+ * percent-decoded, and without a trailing slash.
+ */
+function pathVariants(pathname: string): string[] {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // A malformed escape has no decoded form.
+  }
+  const lowerEscapes = pathname.replace(/%[0-9a-f]{2}/gi, (match) => match.toLowerCase());
+  const upperEscapes = pathname.replace(/%[0-9a-f]{2}/gi, (match) => match.toUpperCase());
+  return [pathname, lowerEscapes, upperEscapes, decoded].flatMap((path) => [path, path.replace(/\/+$/, "")]);
 }
 
 interface Secret {
@@ -103,15 +122,20 @@ function collectEnvSecrets(): Secret[] {
         // Userinfo also leaks on its own, e.g. when a client logs credentials separately.
         push(url.username, REDACTED);
         push(url.password, REDACTED);
-        // The path on its own, for a URL that carries a query too: text that repeats only the path
-        // (an upstream body echoed into a JSON parse error) matches neither the full URL nor the
-        // tail below, and the key would survive.
-        push(url.pathname, REDACTED);
       }
 
       // The origin-preserving form, for the common path-embedded key. Shorter than the full URL,
       // so the sort below tries it second and only when the full URL did not match.
       push(credentialTail(value), REDACTED);
+
+      // The path on its own, for a URL that also carries a query: text that repeats only the path
+      // matches neither form above. Pushed after the tail, so a URL without a query, whose tail is
+      // its path, keeps the tail's replacement.
+      if (url) {
+        for (const path of pathVariants(url.pathname)) {
+          push(path, REDACTED_PATH);
+        }
+      }
       continue;
     }
 
