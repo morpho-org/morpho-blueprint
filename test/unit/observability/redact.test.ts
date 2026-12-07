@@ -95,9 +95,8 @@ describe("redactSecrets", () => {
   test("finds the host after extra slashes, and keeps a decoded path from hiding the query", () => {
     setEnv("MAINNET_RPC_URL_1", "https://mainnet.rpc.example/mainnet?token=configured-token-value");
 
-    // The query scrubber rebuilds the URL, which drops the extra slashes.
     expect(redactSecrets("POST https:////mainnet.rpc.example/mainnet?token=other-token-value failed")).toBe(
-      "POST https://mainnet.rpc.example/[redacted]?token=redacted failed",
+      "POST https:////mainnet.rpc.example/[redacted]?token=redacted failed",
     );
 
     setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/demo%3Fkey%3D12345?network=mainnet");
@@ -105,6 +104,14 @@ describe("redactSecrets", () => {
     expect(redactSecrets("GET https://rpc.example.test/v2/demo?key=12345&token=other-token-value")).not.toContain(
       "other-token-value",
     );
+  });
+
+  test("strips a path in a query value next to a scrubbed credential field", () => {
+    setEnv("MAINNET_RPC_URL_1", `${ALCHEMY_URL}?network=mainnet`);
+
+    expect(
+      redactSecrets(`GET https://proxy.example.test/health?upstream=/v2/${ALCHEMY_KEY}&token=other-token-value`),
+    ).toBe("GET https://proxy.example.test/health?upstream=/[redacted]&token=redacted");
   });
 
   test("strips a configured path that contains a nested URL", () => {

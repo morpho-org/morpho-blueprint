@@ -7,7 +7,7 @@
 // and stack. Without this, every RPC blip would ship the key to log storage.
 
 const REDACTED = "[redacted]";
-// URL query values are rewritten through `URLSearchParams`, which would percent-encode brackets.
+// Query values stay URL-safe: no brackets, which would need percent-encoding.
 const REDACTED_QUERY_VALUE = "redacted";
 // Keeps the leading slash, so a URL whose path was replaced still parses and its query parameters
 // are still scrubbed below.
@@ -212,25 +212,40 @@ function redactPaths(text: string, paths: RegExp | undefined): string {
 
 function redactSecretQueryParams(text: string): string {
   return text.replace(URL_PATTERN, (match) => {
-    let url: URL;
-    try {
-      url = new URL(match);
-    } catch {
+    const queryStart = match.indexOf("?");
+    const hashStart = match.indexOf("#");
+    if (queryStart === -1 || (hashStart !== -1 && hashStart < queryStart)) {
       return match;
     }
+    const queryEnd = hashStart === -1 ? match.length : hashStart;
 
+    // Fields are rewritten in place rather than through `URLSearchParams`, which re-encodes every
+    // field: an untouched value (`upstream=/v2/<key>`) would come out as `%2Fv2%2F<key>`, which the
+    // path pass no longer matches, and rewriting untouched URLs makes them harder to correlate.
     let changed = false;
-    for (const name of [...url.searchParams.keys()]) {
-      if (SECRET_QUERY_PARAM_PATTERN.test(name)) {
-        url.searchParams.set(name, REDACTED_QUERY_VALUE);
+    const fields = match
+      .slice(queryStart + 1, queryEnd)
+      .split("&")
+      .map((field) => {
+        const separator = field.indexOf("=");
+        const name = separator === -1 ? field : field.slice(0, separator);
+        if (!SECRET_QUERY_PARAM_PATTERN.test(decodeQueryName(name))) {
+          return field;
+        }
         changed = true;
-      }
-    }
+        return `${name}=${REDACTED_QUERY_VALUE}`;
+      });
 
-    // Only rebuild when something was actually redacted: `URL.toString()` normalizes (trailing
-    // slashes, escaping), and rewriting untouched URLs would make them harder to correlate.
-    return changed ? url.toString() : match;
+    return changed ? `${match.slice(0, queryStart + 1)}${fields.join("&")}${match.slice(queryEnd)}` : match;
   });
+}
+
+function decodeQueryName(name: string): string {
+  try {
+    return decodeURIComponent(name.replaceAll("+", " "));
+  } catch {
+    return name;
+  }
 }
 
 export type Redactor = (text: string) => string;
