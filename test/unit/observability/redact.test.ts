@@ -145,6 +145,13 @@ describe("redactSecrets", () => {
     expect(redacted).toContain("network=eth");
   });
 
+  test("recognizes an encoded credential field name, even with a malformed escape", () => {
+    const redacted = redactSecrets("failed: https://rpc.example.test/eth?%74oken=abc123def456&%74oken%ZZ=ghi789jkl012");
+
+    expect(redacted).not.toContain("abc123def456");
+    expect(redacted).not.toContain("ghi789jkl012");
+  });
+
   test("ignores NEXT_PUBLIC_ values, which ship in the browser bundle anyway", () => {
     setEnv("NEXT_PUBLIC_REOWN_PROJECT_ID", "public-project-id-1234");
 

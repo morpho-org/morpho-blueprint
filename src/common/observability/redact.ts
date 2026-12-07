@@ -240,12 +240,10 @@ function redactSecretQueryParams(text: string): string {
   });
 }
 
+// Decoded the way URL parsing decodes it, which keeps a malformed escape as text instead of
+// throwing, so `%74oken%ZZ` still reads as a token field.
 function decodeQueryName(name: string): string {
-  try {
-    return decodeURIComponent(name.replaceAll("+", " "));
-  } catch {
-    return name;
-  }
+  return new URLSearchParams(name).keys().next().value ?? name;
 }
 
 export type Redactor = (text: string) => string;
