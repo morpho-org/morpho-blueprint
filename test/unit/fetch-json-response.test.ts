@@ -85,4 +85,21 @@ describe("fetchJsonResponse failure logging", () => {
     expect(logged).not.toContain(pathKey.slice(0, 4));
     expect(reported).not.toContain(pathKey.slice(0, 4));
   });
+
+  it("passes a failed body read through unchanged rather than calling it invalid JSON", async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.error(new Error("Body read aborted"));
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+
+    await expect(
+      fetchJsonResponse("https://api.merkl.xyz/v4/opportunities", { retryOptionOverrides: "disabled" }),
+    ).rejects.toThrow("Fetch failed");
+
+    const logged = String(vi.mocked(console.error).mock.calls[0]?.[0]);
+    expect(logged).toContain("Body read aborted");
+    expect(logged).not.toContain("not valid JSON");
+  });
 });

@@ -55,19 +55,29 @@ function credentialTail(value: string): string | undefined {
 }
 
 /**
- * A configured path as it may appear in text: as configured, with its escapes in either case,
- * percent-decoded, and without a trailing slash.
+ * Patterns for a configured path as it may appear in text: as configured, percent-decoded, and
+ * without a trailing slash. Hex digits in a `%xx` escape match in either case.
  */
-function pathVariants(pathname: string): string[] {
+function pathPatterns(pathname: string): RegExp[] {
   let decoded = pathname;
   try {
     decoded = decodeURIComponent(pathname);
   } catch {
     // A malformed escape has no decoded form.
   }
-  const lowerEscapes = pathname.replace(/%[0-9a-f]{2}/gi, (match) => match.toLowerCase());
-  const upperEscapes = pathname.replace(/%[0-9a-f]{2}/gi, (match) => match.toUpperCase());
-  return [pathname, lowerEscapes, upperEscapes, decoded].flatMap((path) => [path, path.replace(/\/+$/, "")]);
+  const forms = new Set([pathname, decoded].flatMap((path) => [path, path.replace(/\/+$/, "")]));
+  return [...forms]
+    .filter((path) => path.length >= MIN_SECRET_LENGTH)
+    .map((path) => {
+      const source = path
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/%([0-9a-f])([0-9a-f])/gi, (_, high: string, low: string) => `%${hexDigit(high)}${hexDigit(low)}`);
+      return new RegExp(source, "g");
+    });
+}
+
+function hexDigit(digit: string): string {
+  return /[0-9]/.test(digit) ? digit : `[${digit.toLowerCase()}${digit.toUpperCase()}]`;
 }
 
 interface Secret {
@@ -81,14 +91,15 @@ interface Secret {
  * Recomputed per call rather than memoized: this only runs on failure paths, and `process.env` is
  * mutated by tests and by `dotenv` loading after module evaluation.
  */
-function collectEnvSecrets(): Secret[] {
+function collectEnvSecrets(): { secrets: Secret[]; paths: RegExp[] } {
   const secrets: Secret[] = [];
+  const paths: RegExp[] = [];
 
   // This module is reachable from isomorphic code (`fetch.ts`), and the browser has no real
   // environment to read. There are no secrets to strip there — the bundle only ever carries
   // `NEXT_PUBLIC_*` values, which are excluded below anyway.
   if (typeof process === "undefined" || !process.env) {
-    return secrets;
+    return { secrets, paths };
   }
 
   const push = (value: string | undefined, replacement: string) => {
@@ -129,12 +140,10 @@ function collectEnvSecrets(): Secret[] {
       push(credentialTail(value), REDACTED);
 
       // The path on its own, for a URL that also carries a query: text that repeats only the path
-      // matches neither form above. Pushed after the tail, so a URL without a query, whose tail is
-      // its path, keeps the tail's replacement.
+      // matches neither form above. Applied after every literal, so a URL without a query, whose
+      // tail is its path, keeps the tail's replacement.
       if (url) {
-        for (const path of pathVariants(url.pathname)) {
-          push(path, REDACTED_PATH);
-        }
+        paths.push(...pathPatterns(url.pathname));
       }
       continue;
     }
@@ -148,7 +157,50 @@ function collectEnvSecrets(): Secret[] {
   }
 
   // Longest first, so a secret that contains a shorter one is replaced whole rather than in pieces.
-  return secrets.sort((a, b) => b.value.length - a.value.length);
+  secrets.sort((a, b) => b.value.length - a.value.length);
+  // Same for paths; the length of a pattern's source tracks the length of the path it matches.
+  paths.sort((a, b) => b.source.length - a.source.length);
+  return { secrets, paths };
+}
+
+function replacePaths(text: string, paths: RegExp[]): string {
+  return paths.reduce((result, pattern) => result.replace(pattern, REDACTED_PATH), text);
+}
+
+/**
+ * Redact configured paths. Inside a URL only its pathname is rewritten: a path can also occur in
+ * the authority (`/mainnet` in `https://mainnet.rpc.example/mainnet`), and rewriting it there
+ * would leave a URL that no longer parses, so its query would skip the query scrubber.
+ */
+function redactPaths(text: string, paths: RegExp[]): string {
+  if (paths.length === 0) {
+    return text;
+  }
+
+  let result = "";
+  let last = 0;
+  for (const match of text.matchAll(URL_PATTERN)) {
+    result += replacePaths(text.slice(last, match.index), paths);
+    result += redactUrlPath(match[0], paths);
+    last = match.index + match[0].length;
+  }
+  return result + replacePaths(text.slice(last), paths);
+}
+
+function redactUrlPath(match: string, paths: RegExp[]): string {
+  let url: URL;
+  try {
+    url = new URL(match);
+  } catch {
+    return replacePaths(match, paths);
+  }
+
+  const pathname = replacePaths(url.pathname, paths);
+  if (pathname === url.pathname) {
+    return match;
+  }
+  url.pathname = pathname;
+  return url.toString();
 }
 
 function redactSecretQueryParams(text: string): string {
@@ -184,14 +236,14 @@ export type Redactor = (text: string) => string;
  * server action has an attacker-controlled number of entries.
  */
 export function createRedactor(): Redactor {
-  const secrets = collectEnvSecrets();
+  const { secrets, paths } = collectEnvSecrets();
 
   return (text: string) => {
     let redacted = text;
     for (const { value, replacement } of secrets) {
       redacted = redacted.split(value).join(replacement);
     }
-    return redactSecretQueryParams(redacted);
+    return redactSecretQueryParams(redactPaths(redacted, paths));
   };
 }
 

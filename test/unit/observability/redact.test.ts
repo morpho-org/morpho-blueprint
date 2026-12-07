@@ -57,12 +57,24 @@ describe("redactSecrets", () => {
     expect(redacted).toBe("POST https://eth-mainnet.g.alchemy.com/[redacted]?network=base&token=redacted failed");
   });
 
-  test("strips the path when it is echoed decoded, with lowercase escapes, or without its trailing slash", () => {
-    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/demo%2FKEY12345/?network=mainnet");
+  test("strips the path when it is echoed decoded, with escapes in any case, or without its trailing slash", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://rpc.example.test/v2/demo%2Fbar%3AKEY12345/?network=mainnet");
 
-    expect(redactSecrets("POST /v2/demo/KEY12345 failed")).toBe("POST /[redacted] failed");
-    expect(redactSecrets("POST /v2/demo%2FKEY12345 failed")).toBe("POST /[redacted] failed");
-    expect(redactSecrets("POST /v2/demo%2fKEY12345/ failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo/bar:KEY12345 failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo%2Fbar%3AKEY12345 failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo%2fbar%3aKEY12345/ failed")).toBe("POST /[redacted] failed");
+    expect(redactSecrets("POST /v2/demo%2fbar%3AKEY12345 failed")).toBe("POST /[redacted] failed");
+  });
+
+  test("rewrites only the pathname of a URL whose host contains the configured path", () => {
+    setEnv("MAINNET_RPC_URL_1", "https://mainnet.rpc.example/mainnet?token=configured-token-value");
+
+    const redacted = redactSecrets(
+      "POST https://mainnet.rpc.example/mainnet?network=base&token=other-token-value failed",
+    );
+
+    expect(redacted).not.toContain("other-token-value");
+    expect(redacted).toBe("POST https://mainnet.rpc.example/[redacted]?network=base&token=redacted failed");
   });
 
   test("strips a bare credential env value wherever it appears", () => {
