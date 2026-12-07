@@ -24,9 +24,11 @@ import {
   type RestVaultV1Allocation,
   toRestVaultCollateralAllocations,
   toRestVaultV1Summary,
+  toRestVaultV2CollateralAllocations,
   toRestVaultV2Summary,
   withdrawQueueAllocations,
 } from "./adapters";
+import type { RestVaultV2Allocations } from "./getVaultV2Details";
 
 // Both protocols' summaries come from Core REST, one set of reads per vault; the REST client caps
 // the calls in flight.
@@ -159,15 +161,19 @@ async function getVaultDescriptions(
 /**
  * The adapted (not yet normalized) vault V2 summaries, in input order, without the vaults REST does
  * not know. `rewardIndexes` lets a caller share its Merkl reads; a chain missing from it is read here.
- * Every vault is read at once: the REST client caps the calls in flight.
+ * Every vault is read at once: the REST client caps the calls in flight. With `withCollateral`, each
+ * also carries the market adapter allocations the earn-table exposure tooltip reads; a failed read
+ * there leaves the tooltip empty rather than failing the page.
  */
 async function getVaultV2Summaries(
   vaults: readonly { chainId: number; address: string }[],
-  rewardIndexes = new Map<number, Promise<MerklRewardIndex>>(),
+  rewardIndexes: Map<number, Promise<MerklRewardIndex>>,
+  { withCollateral }: { withCollateral: boolean },
 ): Promise<VaultV2SummaryRead[]> {
   const tokenOf = once(getTokenMetadata);
   const priceOf = once(getTokenPriceUsd);
   const curatorOf = once(getCurator);
+  const collateralTokenOf = once(getTokenInfo);
   // One Merkl read per chain, shared by every vault on it: React `cache` does not dedupe outside a
   // render (the health-check route), so the call site does.
   for (const { chainId } of vaults) {
@@ -176,12 +182,19 @@ async function getVaultV2Summaries(
 
   const readVault = async ({ chainId, address }: { chainId: number; address: string }) => {
     const selector = restSelector(chainId, address);
-    const [root, state, apy, rewardIndex] = await Promise.all([
+    const [root, state, apy, allocations, rewardIndex] = await Promise.all([
       fetchMorphoRestResource<RestVaultV2Root>(`/v0/vaults-v2/${selector}`),
       fetchMorphoRestResource<RestVaultV2State>(`/v1/vaults-v2/${selector}/state`),
       fetchMorphoRestResource<{ data: { apy: number | null } }>(`/v1/vaults-v2/${selector}/apy-averages`, {
         lookback: restApyLookback,
       }),
+      withCollateral
+        ? tryCatch(
+            fetchMorphoRestResource<RestVaultV2Allocations>(`/v0/vaults-v2/${selector}/allocations`, undefined, {
+              quiet: true,
+            }),
+          )
+        : null,
       rewardIndexes.get(chainId) ?? emptyMerklRewardIndex(),
     ]);
     if (!root || !state) return null;
@@ -208,6 +221,7 @@ async function getVaultV2Summaries(
       priceUsd,
       curator: curator?.info ?? null,
       curatorId: curator?.id ?? null,
+      allocations: allocations?.data?.data.allocations ?? [],
       decimals,
     };
   };
@@ -217,16 +231,50 @@ async function getVaultV2Summaries(
     Promise.all(vaults.map(readVault)),
   ]);
 
+  // One market-params read per chain for every vault's tooltip.
+  const collateralsByChain = new Map<number, Map<string, TokenInfo | null>>();
+  if (withCollateral) {
+    const marketIdsByChain = new Map<number, Hex[]>();
+    for (const read of reads) {
+      if (!read) continue;
+      const ids = marketIdsByChain.get(read.chainId) ?? [];
+      for (const adapter of read.allocations) {
+        for (const cap of adapter.caps) if (cap.cap_type === "market_v1") ids.push(cap.market_id);
+      }
+      marketIdsByChain.set(read.chainId, ids);
+    }
+    await Promise.all(
+      Array.from(marketIdsByChain.entries()).map(async ([chainId, ids]) => {
+        const { data, error } = await tryCatch(getMarketCollaterals(chainId, ids, collateralTokenOf));
+        if (error) console.warn(`Vault V2 exposure unavailable on chain ${chainId}: ${error.message}`);
+        collateralsByChain.set(chainId, data ?? new Map());
+      }),
+    );
+  }
+
   return reads.flatMap((read): VaultV2SummaryRead[] => {
     if (!read) return [];
-    const { decimals, state, curatorId, ...source } = read;
+    const { decimals, state, curatorId, allocations, ...source } = read;
     // Formatting with a guessed scale would misstate every amount by orders of magnitude.
     if (decimals === null) {
       console.warn(`Vault asset decimals unknown: ${read.chainId}:${read.root.address}`);
       return [];
     }
     const description = descriptions.get(vaultKey(read.chainId, read.root.address)) ?? null;
-    return [{ summary: toRestVaultV2Summary({ ...source, decimals, description }), root: read.root, state, curatorId }];
+    const collateralAllocations = toRestVaultV2CollateralAllocations(
+      allocations,
+      collateralsByChain.get(read.chainId) ?? new Map(),
+      decimals,
+      read.priceUsd,
+    );
+    return [
+      {
+        summary: toRestVaultV2Summary({ ...source, decimals, description }, collateralAllocations),
+        root: read.root,
+        state,
+        curatorId,
+      },
+    ];
   });
 }
 
@@ -406,7 +454,7 @@ export async function getVaultV2Summary(
   rewardIndex: Promise<MerklRewardIndex>,
 ): Promise<VaultV2SummaryRead | null> {
   const [summary] = await withCuratorsAum(
-    await getVaultV2Summaries([{ chainId, address }], new Map([[chainId, rewardIndex]])),
+    await getVaultV2Summaries([{ chainId, address }], new Map([[chainId, rewardIndex]]), { withCollateral: false }),
   );
   return summary ?? null;
 }
@@ -424,6 +472,7 @@ export const getVaultSummaries = cache(async (): Promise<VaultSummary[]> => {
     getVaultV2Summaries(
       configuredVaults.filter((vault) => vault.protocol === Erc4626VaultProtocol.MorphoV2),
       rewardIndexes,
+      { withCollateral: true },
     ),
     getVaultV1Summaries(
       configuredVaults.filter((vault) => vault.protocol === Erc4626VaultProtocol.MorphoV1),

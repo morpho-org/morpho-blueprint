@@ -1,5 +1,7 @@
 import type { VaultSummary } from "@/modules/vault/data/getVaultSummaries";
 
+type CollateralAsset = { icon: string | null; name: string; symbol: string };
+
 type VaultCollateral = {
   icon: string | null;
   name: string;
@@ -25,9 +27,25 @@ export function extractVaultCollateral(vault: VaultSummary): Array<VaultCollater
     case "MorphoVaultV2": {
       const allocationsBySymbol = new Map<string, VaultCollateral>();
       const vaultV2TotalAssetsUsd = vault.totalAssets?.usd ?? 0;
+      const addCollateral = (collateralAsset: CollateralAsset, supplyUsd: number) => {
+        const existing = allocationsBySymbol.get(collateralAsset.symbol);
+        const totalSupplyUsd = (existing?.supplyUsd ?? 0) + supplyUsd;
+        allocationsBySymbol.set(collateralAsset.symbol, {
+          icon: collateralAsset.icon,
+          name: collateralAsset.name,
+          symbol: collateralAsset.symbol,
+          supplyUsd: totalSupplyUsd,
+          vaultSupplyShare: vaultV2TotalAssetsUsd > 0 ? totalSupplyUsd / vaultV2TotalAssetsUsd : 0,
+        });
+      };
 
       for (const adapter of vault.allocations) {
-        if (adapter.__typename !== "Erc4626VaultAdapter") continue;
+        if (adapter.__typename === "MarketV1Adapter") {
+          for (const { allocation, market } of adapter.marketCaps) {
+            if (market.collateralAsset) addCollateral(market.collateralAsset, allocation.usd ?? 0);
+          }
+          continue;
+        }
         const morphoVault = adapter.vault;
         if (!morphoVault || morphoVault.__typename !== "MorphoVault") continue;
 
@@ -37,17 +55,7 @@ export function extractVaultCollateral(vault: VaultSummary): Array<VaultCollater
 
         for (const { market, position, enabled } of morphoVault.marketAllocations) {
           if (!enabled || !market.collateralAsset) continue;
-
-          const supplyUsd = (position.supplyAmount.usd ?? 0) * allocationPercent;
-          const existing = allocationsBySymbol.get(market.collateralAsset.symbol);
-          const totalSupplyUsd = (existing?.supplyUsd ?? 0) + supplyUsd;
-          allocationsBySymbol.set(market.collateralAsset.symbol, {
-            icon: market.collateralAsset.icon,
-            name: market.collateralAsset.name,
-            symbol: market.collateralAsset.symbol,
-            supplyUsd: totalSupplyUsd,
-            vaultSupplyShare: vaultV2TotalAssetsUsd > 0 ? totalSupplyUsd / vaultV2TotalAssetsUsd : 0,
-          });
+          addCollateral(market.collateralAsset, (position.supplyAmount.usd ?? 0) * allocationPercent);
         }
       }
 

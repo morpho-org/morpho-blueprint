@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import type { VaultSummary } from "@/modules/vault/data/getVaultSummaries";
+import { extractVaultCollateral } from "@/modules/vault/utils/extractVaultCollateral";
+
+const WBTC = { icon: "https://cdn/wbtc.svg", name: "Wrapped BTC", symbol: "WBTC" };
+const WSTETH = { icon: "https://cdn/wsteth.svg", name: "Wrapped stETH", symbol: "wstETH" };
+
+function vaultV2(allocations: Extract<VaultSummary, { __typename: "MorphoVaultV2" }>["allocations"]): VaultSummary {
+  return {
+    __typename: "MorphoVaultV2",
+    totalAssets: { raw: "1000", formatted: "1000", usd: 1000 },
+    allocations,
+  } as unknown as VaultSummary;
+}
+
+describe("extractVaultCollateral", () => {
+  it("reads a vault V2's collateral from its market adapter", () => {
+    const vault = vaultV2([
+      {
+        __typename: "MarketV1Adapter",
+        marketCaps: [
+          { allocation: { usd: 300 }, market: { collateralAsset: WBTC } },
+          { allocation: { usd: 500 }, market: { collateralAsset: WSTETH } },
+          { allocation: { usd: 100 }, market: { collateralAsset: WBTC } },
+          // An idle market has no collateral: it adds no exposure.
+          { allocation: { usd: 50 }, market: { collateralAsset: null } },
+        ],
+      },
+    ]);
+
+    expect(extractVaultCollateral(vault)).toEqual([
+      { ...WSTETH, supplyUsd: 500, vaultSupplyShare: 0.5 },
+      { ...WBTC, supplyUsd: 400, vaultSupplyShare: 0.4 },
+    ]);
+  });
+
+  it("adds a market adapter's collateral to a vault adapter's", () => {
+    const vault = vaultV2([
+      { __typename: "MarketV1Adapter", marketCaps: [{ allocation: { usd: 200 }, market: { collateralAsset: WBTC } }] },
+      {
+        __typename: "Erc4626VaultAdapter",
+        adapterCap: { allocation: { formatted: "50" } },
+        vault: {
+          __typename: "MorphoVault",
+          totalAssets: { formatted: "100" },
+          marketAllocations: [
+            {
+              enabled: true,
+              vaultSupplyShare: 1,
+              position: { supplyAmount: { usd: 200 } },
+              market: { collateralAsset: WBTC },
+            },
+          ],
+        },
+      },
+    ]);
+
+    expect(extractVaultCollateral(vault)).toEqual([{ ...WBTC, supplyUsd: 300, vaultSupplyShare: 0.3 }]);
+  });
+
+  it("counts a market without a USD amount as zero", () => {
+    const vault = vaultV2([
+      { __typename: "MarketV1Adapter", marketCaps: [{ allocation: { usd: null }, market: { collateralAsset: WBTC } }] },
+    ]);
+
+    expect(extractVaultCollateral(vault)).toEqual([{ ...WBTC, supplyUsd: 0, vaultSupplyShare: 0 }]);
+  });
+});
