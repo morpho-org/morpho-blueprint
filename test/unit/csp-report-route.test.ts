@@ -55,8 +55,8 @@ describe("POST /api/csp-report", () => {
 
   test("tracks a legacy report-uri report", async () => {
     const report = {
-      "violated-directive": "script-src-elem",
       "blocked-uri": "https://evil.example/x.js",
+      "violated-directive": "script-src-elem",
       "document-uri": "https://example.test/earn",
     };
 
@@ -126,7 +126,8 @@ describe("POST /api/csp-report", () => {
       "csp-report": {
         "document-uri": longUrl,
         referrer: longUrl,
-        "violated-directive": "script-src-elem",
+        "effective-directive": "script-src-elem",
+        "violated-directive": `script-src-elem 'self' ${"https://cdn.example ".repeat(20)}`,
         "blocked-uri": "https://evil.example/x.js",
       },
     };
@@ -139,7 +140,7 @@ describe("POST /api/csp-report", () => {
       /^\{"effectiveDirective":"script-src-elem","blockedURL":"https:\/\/evil\.example\/x\.js",/,
     );
     expect(legacyEvent?.body).toMatch(
-      /^\{"violated-directive":"script-src-elem","blocked-uri":"https:\/\/evil\.example\/x\.js",/,
+      /^\{"effective-directive":"script-src-elem","blocked-uri":"https:\/\/evil\.example\/x\.js",/,
     );
   });
 

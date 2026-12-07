@@ -9,9 +9,10 @@ const MAX_PROPERTY_LENGTH = 255;
 
 // The policy is the app's own static header and alone runs past that limit, so it is dropped before
 // the cap. The directive and blocked resource go first, so a long page URL or sample cannot push them
-// out of the tracked value.
+// out of the tracked value. The legacy `violated-directive` may carry the whole source list, so it
+// comes after the blocked resource.
 const POLICY_KEYS = ["originalPolicy", "original-policy"];
-const LEADING_KEYS = ["effectiveDirective", "effective-directive", "violated-directive", "blockedURL", "blocked-uri"];
+const LEADING_KEYS = ["effectiveDirective", "effective-directive", "blockedURL", "blocked-uri", "violated-directive"];
 
 type CspViolationEvent = { type: string; url: string; body: string };
 
