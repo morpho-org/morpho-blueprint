@@ -103,6 +103,10 @@ function collectEnvSecrets(): Secret[] {
         // Userinfo also leaks on its own, e.g. when a client logs credentials separately.
         push(url.username, REDACTED);
         push(url.password, REDACTED);
+        // The path on its own, for a URL that carries a query too: text that repeats only the path
+        // (an upstream body echoed into a JSON parse error) matches neither the full URL nor the
+        // tail below, and the key would survive.
+        push(url.pathname, REDACTED);
       }
 
       // The origin-preserving form, for the common path-embedded key. Shorter than the full URL,

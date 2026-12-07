@@ -65,4 +65,23 @@ describe("fetchJsonResponse failure logging", () => {
       expect.objectContaining({ url: "[redacted:MAINNET_RPC_URL_1]" }),
     );
   });
+
+  it("redacts a path key that a non-JSON 2xx body echoes into the parse error", async () => {
+    const pathKey = "k3yAbC9";
+    const rpcUrl = `https://rpc.example.test/${pathKey}?network=mainnet`;
+    vi.stubEnv("MAINNET_RPC_URL_1", rpcUrl);
+    vi.stubGlobal("fetch", async () => new Response(`/${pathKey}`, { status: 200 }));
+
+    try {
+      await expect(fetchJsonResponse(rpcUrl, { retryOptionOverrides: "disabled" })).rejects.toThrow("Fetch failed");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const logged = String(vi.mocked(console.error).mock.calls[0]?.[0]);
+    const reported = JSON.stringify(vi.mocked(trackEvent).mock.calls[0]?.[1]);
+    expect(logged).toContain("is not valid JSON");
+    expect(logged).not.toContain(pathKey);
+    expect(reported).not.toContain(pathKey);
+  });
 });

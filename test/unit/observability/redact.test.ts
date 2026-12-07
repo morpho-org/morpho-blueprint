@@ -37,6 +37,17 @@ describe("redactSecrets", () => {
     expect(redacted).toBe("POST eth-mainnet.g.alchemy.com[redacted] failed");
   });
 
+  test("strips a path credential echoed without the query its configured URL carries", () => {
+    setEnv("MAINNET_RPC_URL_1", `${ALCHEMY_URL}?network=mainnet`);
+
+    // An upstream 2xx with a non-JSON body that repeats the request path; `response.json()` copies
+    // part of that body into its SyntaxError, which is what reaches the log.
+    const redacted = redactSecrets(`Unexpected token 'P', "POST /v2/${ALCHEMY_KEY} not found" is not valid JSON`);
+
+    expect(redacted).not.toContain(ALCHEMY_KEY);
+    expect(redacted).toBe(`Unexpected token 'P', "POST [redacted] not found" is not valid JSON`);
+  });
+
   test("strips a bare credential env value wherever it appears", () => {
     setEnv("MORPHO_API_KEY", "super-secret-api-key-value");
 
