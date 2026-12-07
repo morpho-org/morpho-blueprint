@@ -159,11 +159,50 @@ async function getVaultDescriptions(
 }
 
 /**
+ * What the earn-table exposure tooltip reads for each vault V2, in input order: its adapter
+ * allocations, and the collateral token of every market they hold, from one market-params read per
+ * chain. It runs beside the summary reads rather than after them. A failed read leaves that vault's
+ * tooltip, or the chain's, empty rather than failing the page.
+ */
+async function getVaultV2Exposure(vaults: readonly { chainId: number; address: string }[]) {
+  const collateralTokenOf = once(getTokenInfo);
+  const allocations = await Promise.all(
+    vaults.map(async ({ chainId, address }) => {
+      const { data } = await tryCatch(
+        fetchMorphoRestResource<RestVaultV2Allocations>(
+          `/v0/vaults-v2/${restSelector(chainId, address)}/allocations`,
+          undefined,
+          { quiet: true },
+        ),
+      );
+      return data?.data.allocations ?? [];
+    }),
+  );
+
+  const marketIdsByChain = new Map<number, Hex[]>();
+  for (const [i, { chainId }] of vaults.entries()) {
+    const ids = marketIdsByChain.get(chainId) ?? [];
+    for (const adapter of allocations[i] ?? []) {
+      for (const cap of adapter.caps) if (cap.cap_type === "market_v1") ids.push(cap.market_id);
+    }
+    marketIdsByChain.set(chainId, ids);
+  }
+  const collateralsByChain = new Map<number, Map<string, TokenInfo | null>>();
+  await Promise.all(
+    Array.from(marketIdsByChain.entries()).map(async ([chainId, ids]) => {
+      const { data, error } = await tryCatch(getMarketCollaterals(chainId, ids, collateralTokenOf));
+      if (error) console.warn(`Vault V2 exposure unavailable on chain ${chainId}: ${error.message}`);
+      collateralsByChain.set(chainId, data ?? new Map());
+    }),
+  );
+  return { allocations, collateralsByChain };
+}
+
+/**
  * The adapted (not yet normalized) vault V2 summaries, in input order, without the vaults REST does
  * not know. `rewardIndexes` lets a caller share its Merkl reads; a chain missing from it is read here.
  * Every vault is read at once: the REST client caps the calls in flight. With `withCollateral`, each
- * also carries the market adapter allocations the earn-table exposure tooltip reads; a failed read
- * there leaves the tooltip empty rather than failing the page.
+ * also carries the market adapter allocations the earn-table exposure tooltip reads.
  */
 async function getVaultV2Summaries(
   vaults: readonly { chainId: number; address: string }[],
@@ -173,7 +212,6 @@ async function getVaultV2Summaries(
   const tokenOf = once(getTokenMetadata);
   const priceOf = once(getTokenPriceUsd);
   const curatorOf = once(getCurator);
-  const collateralTokenOf = once(getTokenInfo);
   // One Merkl read per chain, shared by every vault on it: React `cache` does not dedupe outside a
   // render (the health-check route), so the call site does.
   for (const { chainId } of vaults) {
@@ -182,19 +220,12 @@ async function getVaultV2Summaries(
 
   const readVault = async ({ chainId, address }: { chainId: number; address: string }) => {
     const selector = restSelector(chainId, address);
-    const [root, state, apy, allocations, rewardIndex] = await Promise.all([
+    const [root, state, apy, rewardIndex] = await Promise.all([
       fetchMorphoRestResource<RestVaultV2Root>(`/v0/vaults-v2/${selector}`),
       fetchMorphoRestResource<RestVaultV2State>(`/v1/vaults-v2/${selector}/state`),
       fetchMorphoRestResource<{ data: { apy: number | null } }>(`/v1/vaults-v2/${selector}/apy-averages`, {
         lookback: restApyLookback,
       }),
-      withCollateral
-        ? tryCatch(
-            fetchMorphoRestResource<RestVaultV2Allocations>(`/v0/vaults-v2/${selector}/allocations`, undefined, {
-              quiet: true,
-            }),
-          )
-        : null,
       rewardIndexes.get(chainId) ?? emptyMerklRewardIndex(),
     ]);
     if (!root || !state) return null;
@@ -221,40 +252,19 @@ async function getVaultV2Summaries(
       priceUsd,
       curator: curator?.info ?? null,
       curatorId: curator?.id ?? null,
-      allocations: allocations?.data?.data.allocations ?? [],
       decimals,
     };
   };
 
-  const [descriptions, reads] = await Promise.all([
+  const [descriptions, reads, exposure] = await Promise.all([
     getVaultDescriptions("vaults-v2", vaults),
     Promise.all(vaults.map(readVault)),
+    withCollateral ? getVaultV2Exposure(vaults) : null,
   ]);
 
-  // One market-params read per chain for every vault's tooltip.
-  const collateralsByChain = new Map<number, Map<string, TokenInfo | null>>();
-  if (withCollateral) {
-    const marketIdsByChain = new Map<number, Hex[]>();
-    for (const read of reads) {
-      if (!read) continue;
-      const ids = marketIdsByChain.get(read.chainId) ?? [];
-      for (const adapter of read.allocations) {
-        for (const cap of adapter.caps) if (cap.cap_type === "market_v1") ids.push(cap.market_id);
-      }
-      marketIdsByChain.set(read.chainId, ids);
-    }
-    await Promise.all(
-      Array.from(marketIdsByChain.entries()).map(async ([chainId, ids]) => {
-        const { data, error } = await tryCatch(getMarketCollaterals(chainId, ids, collateralTokenOf));
-        if (error) console.warn(`Vault V2 exposure unavailable on chain ${chainId}: ${error.message}`);
-        collateralsByChain.set(chainId, data ?? new Map());
-      }),
-    );
-  }
-
-  return reads.flatMap((read): VaultV2SummaryRead[] => {
+  return reads.flatMap((read, i): VaultV2SummaryRead[] => {
     if (!read) return [];
-    const { decimals, state, curatorId, allocations, ...source } = read;
+    const { decimals, state, curatorId, ...source } = read;
     // Formatting with a guessed scale would misstate every amount by orders of magnitude.
     if (decimals === null) {
       console.warn(`Vault asset decimals unknown: ${read.chainId}:${read.root.address}`);
@@ -262,8 +272,8 @@ async function getVaultV2Summaries(
     }
     const description = descriptions.get(vaultKey(read.chainId, read.root.address)) ?? null;
     const collateralAllocations = toRestVaultV2CollateralAllocations(
-      allocations,
-      collateralsByChain.get(read.chainId) ?? new Map(),
+      exposure?.allocations[i] ?? [],
+      exposure?.collateralsByChain.get(read.chainId) ?? new Map(),
       decimals,
       read.priceUsd,
     );
