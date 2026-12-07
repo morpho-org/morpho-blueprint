@@ -4,6 +4,13 @@ import { trackEvent } from "@/common/utils/trackEvent";
 // an unbounded number of events.
 const MAX_REPORTS_PER_REQUEST = 20;
 
+// Vercel Analytics, the default `eventCb`, does not accept a property value over 255 characters.
+const MAX_PROPERTY_LENGTH = 255;
+
+// The policy is the app's own static header and alone runs past that limit, so it is dropped before
+// the cap instead of pushing the blocked resource and directive out of the tracked value.
+const POLICY_KEYS = ["originalPolicy", "original-policy"];
+
 type CspViolationEvent = { type: string; url: string; body: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -13,13 +20,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 // A field the report leaves out is tracked as an empty string, never as `undefined`.
 function toText(value: unknown): string {
   if (value == null) return "";
-  return typeof value === "string" ? value : JSON.stringify(value);
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.slice(0, MAX_PROPERTY_LENGTH);
+}
+
+function withoutPolicy(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !POLICY_KEYS.includes(key)));
 }
 
 const toReportEvent = (report: Record<string, unknown>): CspViolationEvent => ({
   type: toText(report.type),
   url: toText(report.url),
-  body: toText(report.body),
+  body: toText(withoutPolicy(report.body)),
 });
 
 /**
@@ -35,7 +48,7 @@ function toCspViolationEvents(payload: unknown): CspViolationEvent[] {
   if (!isRecord(payload)) return [];
   const legacy = payload["csp-report"];
   if (isRecord(legacy)) {
-    return [{ type: "csp-violation", url: toText(legacy["document-uri"]), body: toText(legacy) }];
+    return [{ type: "csp-violation", url: toText(legacy["document-uri"]), body: toText(withoutPolicy(legacy)) }];
   }
   return "type" in payload || "body" in payload ? [toReportEvent(payload)] : [];
 }

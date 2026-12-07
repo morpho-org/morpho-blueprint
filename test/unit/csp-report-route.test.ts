@@ -91,6 +91,31 @@ describe("POST /api/csp-report", () => {
     ]);
   });
 
+  test("keeps tracked values within the analytics limit, without the policy", async () => {
+    const originalPolicy = `default-src 'self'; connect-src ${"https://rpc.example ".repeat(100)}`;
+    const batch = [
+      {
+        type: "csp-violation",
+        url: `https://example.test/earn?q=${"a".repeat(300)}`,
+        body: { ...violation, originalPolicy, sample: "x".repeat(300) },
+      },
+    ];
+    const legacy = { "csp-report": { "document-uri": "https://example.test/earn", "original-policy": originalPolicy } };
+
+    await post(JSON.stringify(batch), "application/reports+json");
+    await post(JSON.stringify(legacy), "application/csp-report");
+
+    expect(mockTrackEvent).toHaveBeenCalledTimes(2);
+    const [reporting, legacyEvent] = mockTrackEvent.mock.calls.map(([, payload]) => payload);
+    for (const value of [...Object.values(reporting ?? {}), ...Object.values(legacyEvent ?? {})]) {
+      expect(String(value).length).toBeLessThanOrEqual(255);
+      expect(String(value)).not.toContain("connect-src");
+    }
+    expect(reporting?.body).toContain(`"blockedURL":"${violation.blockedURL}"`);
+    expect(reporting?.body).toContain(`"effectiveDirective":"${violation.effectiveDirective}"`);
+    expect(legacyEvent?.body).toBe(JSON.stringify({ "document-uri": "https://example.test/earn" }));
+  });
+
   test("caps the reports tracked from one request", async () => {
     const batch = Array.from({ length: 50 }, () => ({
       type: "csp-violation",
