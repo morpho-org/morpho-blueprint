@@ -17,10 +17,11 @@ function post(body: string, contentType: string) {
   );
 }
 
+// In the order the handler tracks it: directive and blocked resource first.
 const violation = {
-  documentURL: "https://example.test/earn",
-  blockedURL: "https://evil.example/x.js",
   effectiveDirective: "script-src-elem",
+  blockedURL: "https://evil.example/x.js",
+  documentURL: "https://example.test/earn",
   disposition: "enforce",
 };
 
@@ -54,9 +55,9 @@ describe("POST /api/csp-report", () => {
 
   test("tracks a legacy report-uri report", async () => {
     const report = {
-      "document-uri": "https://example.test/earn",
-      "blocked-uri": "https://evil.example/x.js",
       "violated-directive": "script-src-elem",
+      "blocked-uri": "https://evil.example/x.js",
+      "document-uri": "https://example.test/earn",
     };
 
     const response = await post(JSON.stringify({ "csp-report": report }), "application/csp-report");
@@ -114,6 +115,32 @@ describe("POST /api/csp-report", () => {
     expect(reporting?.body).toContain(`"blockedURL":"${violation.blockedURL}"`);
     expect(reporting?.body).toContain(`"effectiveDirective":"${violation.effectiveDirective}"`);
     expect(legacyEvent?.body).toBe(JSON.stringify({ "document-uri": "https://example.test/earn" }));
+  });
+
+  test("keeps the directive and blocked resource when a long page URL fills the limit", async () => {
+    const longUrl = `https://example.test/earn?q=${"a".repeat(260)}`;
+    const batch = [
+      { type: "csp-violation", url: longUrl, body: { ...violation, documentURL: longUrl, referrer: longUrl } },
+    ];
+    const legacy = {
+      "csp-report": {
+        "document-uri": longUrl,
+        referrer: longUrl,
+        "violated-directive": "script-src-elem",
+        "blocked-uri": "https://evil.example/x.js",
+      },
+    };
+
+    await post(JSON.stringify(batch), "application/reports+json");
+    await post(JSON.stringify(legacy), "application/csp-report");
+
+    const [reporting, legacyEvent] = mockTrackEvent.mock.calls.map(([, payload]) => payload);
+    expect(reporting?.body).toMatch(
+      /^\{"effectiveDirective":"script-src-elem","blockedURL":"https:\/\/evil\.example\/x\.js",/,
+    );
+    expect(legacyEvent?.body).toMatch(
+      /^\{"violated-directive":"script-src-elem","blocked-uri":"https:\/\/evil\.example\/x\.js",/,
+    );
   });
 
   test("caps the reports tracked from one request", async () => {

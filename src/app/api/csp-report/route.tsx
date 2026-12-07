@@ -8,8 +8,10 @@ const MAX_REPORTS_PER_REQUEST = 20;
 const MAX_PROPERTY_LENGTH = 255;
 
 // The policy is the app's own static header and alone runs past that limit, so it is dropped before
-// the cap instead of pushing the blocked resource and directive out of the tracked value.
+// the cap. The directive and blocked resource go first, so a long page URL or sample cannot push them
+// out of the tracked value.
 const POLICY_KEYS = ["originalPolicy", "original-policy"];
+const LEADING_KEYS = ["effectiveDirective", "effective-directive", "violated-directive", "blockedURL", "blocked-uri"];
 
 type CspViolationEvent = { type: string; url: string; body: string };
 
@@ -24,15 +26,17 @@ function toText(value: unknown): string {
   return text.slice(0, MAX_PROPERTY_LENGTH);
 }
 
-function withoutPolicy(value: unknown): unknown {
+function toViolationBody(value: unknown): unknown {
   if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([key]) => !POLICY_KEYS.includes(key)));
+  const leading = LEADING_KEYS.filter((key) => Object.hasOwn(value, key)).map((key) => [key, value[key]] as const);
+  const rest = Object.entries(value).filter(([key]) => !POLICY_KEYS.includes(key) && !LEADING_KEYS.includes(key));
+  return Object.fromEntries([...leading, ...rest]);
 }
 
 const toReportEvent = (report: Record<string, unknown>): CspViolationEvent => ({
   type: toText(report.type),
   url: toText(report.url),
-  body: toText(withoutPolicy(report.body)),
+  body: toText(toViolationBody(report.body)),
 });
 
 /**
@@ -48,7 +52,7 @@ function toCspViolationEvents(payload: unknown): CspViolationEvent[] {
   if (!isRecord(payload)) return [];
   const legacy = payload["csp-report"];
   if (isRecord(legacy)) {
-    return [{ type: "csp-violation", url: toText(legacy["document-uri"]), body: toText(withoutPolicy(legacy)) }];
+    return [{ type: "csp-violation", url: toText(legacy["document-uri"]), body: toText(toViolationBody(legacy)) }];
   }
   return "type" in payload || "body" in payload ? [toReportEvent(payload)] : [];
 }
