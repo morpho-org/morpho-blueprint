@@ -67,15 +67,28 @@ describe("POST /api/csp-report", () => {
     ]);
   });
 
-  test("never tracks undefined fields", async () => {
-    await post(
-      JSON.stringify([{ type: "csp-violation", url: "https://example.test/", body: violation }]),
-      "application/reports+json",
-    );
+  test("never tracks undefined fields when a report leaves some out", async () => {
+    await post(JSON.stringify([{ type: "csp-violation" }]), "application/reports+json");
+    await post(JSON.stringify({ "csp-report": {} }), "application/csp-report");
 
+    expect(mockTrackEvent.mock.calls).toEqual([
+      ["csp-violation", { type: "csp-violation", url: "", body: "" }],
+      ["csp-violation", { type: "csp-violation", url: "", body: "{}" }],
+    ]);
     for (const [, payload] of mockTrackEvent.mock.calls) {
-      expect(Object.values(payload)).not.toContain(undefined);
+      expect(payload).toEqual({ type: expect.any(String), url: expect.any(String), body: expect.any(String) });
     }
+  });
+
+  test("tracks a single Reporting API report sent as an object", async () => {
+    const report = { type: "csp-violation", url: "https://example.test/earn", body: violation };
+
+    const response = await post(JSON.stringify(report), "application/json");
+
+    expect(response.status).toBe(200);
+    expect(mockTrackEvent.mock.calls).toEqual([
+      ["csp-violation", { type: "csp-violation", url: "https://example.test/earn", body: JSON.stringify(violation) }],
+    ]);
   });
 
   test("caps the reports tracked from one request", async () => {

@@ -10,27 +10,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// A field the report leaves out is tracked as an empty string, never as `undefined`.
 function toText(value: unknown): string {
-  return typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  if (value == null) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
+
+const toReportEvent = (report: Record<string, unknown>): CspViolationEvent => ({
+  type: toText(report.type),
+  url: toText(report.url),
+  body: toText(report.body),
+});
 
 /**
  * The browser sends one of two shapes. `report-to` (the Reporting API, `application/reports+json`)
  * sends an array of `{ type, url, body }`. The legacy `report-uri` sends one `{ "csp-report": {...} }`
- * object whose fields are the violation itself, so it maps onto the same three fields.
+ * object whose fields are the violation itself, so it maps onto the same three fields. A single
+ * `{ type, url, body }` object, which the handler accepted before, is still read as one report.
  */
 function toCspViolationEvents(payload: unknown): CspViolationEvent[] {
   if (Array.isArray(payload)) {
-    return payload
-      .filter(isRecord)
-      .slice(0, MAX_REPORTS_PER_REQUEST)
-      .map((report) => ({ type: toText(report.type), url: toText(report.url), body: toText(report.body) }));
+    return payload.filter(isRecord).slice(0, MAX_REPORTS_PER_REQUEST).map(toReportEvent);
   }
-  if (isRecord(payload) && isRecord(payload["csp-report"])) {
-    const report = payload["csp-report"];
-    return [{ type: "csp-violation", url: toText(report["document-uri"]), body: toText(report) }];
+  if (!isRecord(payload)) return [];
+  const legacy = payload["csp-report"];
+  if (isRecord(legacy)) {
+    return [{ type: "csp-violation", url: toText(legacy["document-uri"]), body: toText(legacy) }];
   }
-  return [];
+  return "type" in payload || "body" in payload ? [toReportEvent(payload)] : [];
 }
 
 export async function POST(request: Request) {
