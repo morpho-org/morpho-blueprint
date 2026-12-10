@@ -35,7 +35,7 @@ jobs:
       - name: Restore Foundry RPC cache
         uses: actions/cache/restore@6f8efc29b200d32929f49075959781ed54ec270c # v3
         with:
-          path: ~/.foundry/cache/rpc-vitest
+          path: ~/.foundry/cache/rpc
           key: foundry-rpc-vitest-${{ github.ref_name }}-v1-${{ github.run_id }}
           restore-keys: |
             foundry-rpc-vitest-${{ github.ref_name }}-v1-
@@ -54,5 +54,5 @@ jobs:
         if: always()
         uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c # v3
         with:
-          path: ~/.foundry/cache/rpc-vitest
+          path: ~/.foundry/cache/rpc
           key: foundry-rpc-vitest-${{ github.ref_name }}-v1-${{ github.run_id }}
