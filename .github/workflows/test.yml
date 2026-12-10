@@ -39,7 +39,7 @@ jobs:
           key: foundry-rpc-vitest-${{ github.ref_name }}-v1-${{ github.run_id }}
           restore-keys: |
             foundry-rpc-vitest-${{ github.ref_name }}-v1-
-            foundry-rpc-vitest--v1-
+            foundry-rpc-vitest-main-v1-
 
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
