@@ -29,18 +29,15 @@ jobs:
         run: |
           set -eu
           version=$(jq -er '.packageManager | capture("^pnpm@(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)(\\+|$)").v' package.json)
-          expected=$(curl -fsS "https://registry.npmjs.org/@pnpm/exe.linux-x64/$version" | jq -er .dist.integrity)
+          integrity=$(curl -fsS "https://registry.npmjs.org/@pnpm/exe.linux-x64/$version" | jq -er .dist.integrity)
           curl -fsS -o "$RUNNER_TEMP/pnpm.tgz" "https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-$version.tgz"
-          actual="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/pnpm.tgz" | base64 -w0)"
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::pnpm $version tarball integrity mismatch: got $actual, registry says $expected"
-            exit 1
-          fi
+          echo "$(printf %s "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')  $RUNNER_TEMP/pnpm.tgz" > "$RUNNER_TEMP/pnpm.tgz.sha512"
+          sha512sum -c "$RUNNER_TEMP/pnpm.tgz.sha512"
           mkdir -p "$RUNNER_TEMP/pnpm"
           tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1 package/pnpm
           test "$("$RUNNER_TEMP/pnpm/pnpm" --version)" = "$version"
           echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
-          echo "Installed pnpm $version ($actual)"
+          echo "Installed pnpm $version ($integrity)"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
