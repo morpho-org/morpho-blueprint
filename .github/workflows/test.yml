@@ -53,10 +53,22 @@ jobs:
             foundry-rpc-vitest-${{ github.ref_name }}-v1-
             foundry-rpc-vitest-main-v1-
 
-      - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-        with:
-          version: v1.10.1
-          cache: false
+      - name: Install Anvil
+        env:
+          FOUNDRY_VERSION: v1.10.1
+          FOUNDRY_SHA256: 577ba5548f74748c7e75bd324a98084b8812b1a34001b5c9527c832975ad06bc
+        run: |
+          set -eu
+          archive="foundry_${FOUNDRY_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto "=https" -o "$RUNNER_TEMP/$archive" "https://github.com/foundry-rs/foundry/releases/download/$FOUNDRY_VERSION/$archive"
+          echo "$FOUNDRY_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/foundry"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/foundry" anvil
+          rm "$RUNNER_TEMP/$archive"
+          version=$("$RUNNER_TEMP/foundry/anvil" --version)
+          echo "$version"
+          test "$(printf '%s\n' "$version" | head -n 1)" = "anvil Version: ${FOUNDRY_VERSION#v}"
+          echo "$RUNNER_TEMP/foundry" >> "$GITHUB_PATH"
 
       - run: pnpm install --frozen-lockfile
 
