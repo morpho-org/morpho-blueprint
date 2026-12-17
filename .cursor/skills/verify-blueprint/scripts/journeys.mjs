@@ -56,6 +56,9 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// The journey could not test the app: the watch address lacks a balance outside the app's control.
+export class JourneyInconclusive extends Error {}
+
 // A table row's cells, read by their column header, so each figure is reported under its own label.
 async function readRowCells(row, columns) {
   const headerIndexes = (link, labels) => {
@@ -114,26 +117,97 @@ async function checkTotalDeposits(api, { chainId, address }, shown) {
 
 const short = (address) => `${address.slice(0, 4)}...${address.slice(-4)}`;
 
+// A read through the app's own /api/rpc, the route the watch wallet reads through: if it fails, the app does.
+// The route leaves retries to its client, so a 5xx or 429 is retried twice with backoff, as viem's client does.
 async function rpc(baseUrl, chainId, method, params) {
-  const response = await fetch(`${baseUrl}/api/rpc/${chainId}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: baseUrl },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  return (await response.json()).result;
+  let response;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 500 * 3 ** (attempt - 1)));
+    response = await fetch(`${baseUrl}/api/rpc/${chainId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: baseUrl },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: AbortSignal.timeout(30_000),
+    }).catch((error) => ({ ok: false, status: String(error.cause?.code ?? error.message), json: async () => null }));
+    if (response.ok || (typeof response.status === "number" && response.status < 500 && response.status !== 429)) break;
+  }
+  const body = await response.json().catch(() => null);
+  expect(
+    response.ok && typeof body?.result === "string",
+    `the app's /api/rpc/${chainId} could not read ${method}: ${response.status} ${JSON.stringify(body?.error ?? body)?.slice(0, 200)}`,
+  );
+  return body.result;
 }
 
-// A public externally owned account that holds Base USDC, Base ETH and a Spark USDC position, read
-// from Core REST and the app's own RPC proxy. Never a key: the wallet is watch-only.
-async function resolveWatchAddress(baseUrl, requested, api) {
-  const describe = async (address) => {
-    const code = await rpc(baseUrl, 8453, "eth_getCode", [address, "latest"]);
-    const data = `0x70a08231${address.slice(2).toLowerCase().padStart(64, "0")}`;
-    const usdc = BigInt((await rpc(baseUrl, 8453, "eth_call", [{ to: BASE_USDC, data }, "latest"])) ?? "0x0");
-    const eth = BigInt((await rpc(baseUrl, 8453, "eth_getBalance", [address, "latest"])) ?? "0x0");
-    return { address, isContract: code !== "0x", baseUsdc: Number(usdc) / 1e6, baseEth: Number(eth) / 1e18 };
-  };
-  if (requested) return { ...(await describe(requested)), source: "--watch-address" };
+// What an address holds on Base, read on chain through the app's RPC proxy. Read-only. With `needs`, it
+// stops at the first balance that falls short and leaves the unread ones null, to spare the RPC while scanning.
+async function readWatchBalances(baseUrl, address, needs = null) {
+  const call = async (to, data) => BigInt(await rpc(baseUrl, 8453, "eth_call", [{ to, data }, "latest"]));
+  const holder = address.slice(2).toLowerCase().padStart(64, "0");
+  const balances = { address, isContract: null, baseUsdc: null, baseEth: null, sparkUsdc: null };
+  const fallsShort = (key) =>
+    needs && (key === "isContract" ? needs.eoa && balances.isContract : balances[key] < (needs[key] ?? 0));
+  balances.isContract = (await rpc(baseUrl, 8453, "eth_getCode", [address, "latest"])) !== "0x";
+  if (fallsShort("isContract")) return balances;
+  balances.baseUsdc = Number(await call(BASE_USDC, `0x70a08231${holder}`)) / 1e6;
+  if (fallsShort("baseUsdc")) return balances;
+  balances.baseEth = Number(BigInt(await rpc(baseUrl, 8453, "eth_getBalance", [address, "latest"]))) / 1e18;
+  if (fallsShort("baseEth")) return balances;
+  const shares = await call(SPARK_USDC_BASE.address, `0x70a08231${holder}`);
+  const spark =
+    shares > 0n ? await call(SPARK_USDC_BASE.address, `0x07a2d13a${shares.toString(16).padStart(64, "0")}`) : 0n;
+  balances.sparkUsdc = Number(spark) / 1e6;
+  return balances;
+}
+
+// What each journey's watch address must hold on Base: the USDC it types, its Spark USDC position and
+// gas. Never lower these to get a pass; pick or pass a funded address.
+const NEEDS = {
+  walletConnect: { eoa: true, sparkUsdc: 0.01 },
+  deposit: { eoa: true, baseUsdc: 100, baseEth: 0.001 },
+  withdraw: { eoa: true, sparkUsdc: 50, baseEth: 0.001 },
+  apiRoutes: { sparkUsdc: 0.01 },
+};
+const describeNeeds = (needs) =>
+  `${needs.eoa ? "an EOA" : "an address"} holding ${[
+    needs.baseUsdc && `${needs.baseUsdc} USDC`,
+    needs.baseEth && `${needs.baseEth} ETH`,
+    needs.sparkUsdc && `${needs.sparkUsdc} USDC in Spark`,
+  ]
+    .filter(Boolean)
+    .join(", ")} on Base`;
+const describeBalances = (b) =>
+  `${short(b.address)}: ${[
+    b.isContract && "a contract",
+    b.baseUsdc !== null && `${b.baseUsdc.toFixed(2)} USDC`,
+    b.baseEth !== null && `${b.baseEth.toFixed(4)} ETH`,
+    b.sparkUsdc !== null && `${b.sparkUsdc.toFixed(2)} USDC in Spark`,
+  ]
+    .filter(Boolean)
+    .join(", ")}`;
+const meets = (b, needs) =>
+  !(needs.eoa && b.isContract) &&
+  b.baseUsdc >= (needs.baseUsdc ?? 0) &&
+  b.baseEth >= (needs.baseEth ?? 0) &&
+  b.sparkUsdc >= (needs.sparkUsdc ?? 0);
+function unionNeeds(list) {
+  const union = {};
+  for (const needs of list) {
+    for (const [key, value] of Object.entries(needs)) {
+      union[key] = key === "eoa" ? Boolean(union[key] || value) : Math.max(union[key] ?? 0, value);
+    }
+  }
+  return union;
+}
+
+// The watch address: --watch-address as given, or the first Spark USDC depositor on Core REST that
+// holds what every selected journey needs. Never a key: the wallet is watch-only. Each journey reads
+// the balances again before it connects.
+async function resolveWatchAddress(baseUrl, requested, api, needs) {
+  if (requested) {
+    expect(/^0x[0-9a-fA-F]{40}$/.test(requested), `--watch-address ${requested} is not an address`);
+    return { ...(await readWatchBalances(baseUrl, requested)), source: "--watch-address" };
+  }
   const response = await fetch(
     `${api.base}/v0/vaults-v1/${SPARK_USDC_BASE.chainId}:${SPARK_USDC_BASE.address}/positions?limit=60`,
     {
@@ -141,17 +215,35 @@ async function resolveWatchAddress(baseUrl, requested, api) {
     },
   );
   if (!response.ok) throw new Error(`Core REST positions answered ${response.status}`);
+  const checked = [];
   for (const position of (await response.json()).data ?? []) {
-    const candidate = await describe(position.user_address);
-    if (!candidate.isContract && candidate.baseUsdc >= 1_000 && candidate.baseEth >= 0.001) {
+    const candidate = await readWatchBalances(baseUrl, position.user_address, needs);
+    checked.push(candidate);
+    if (meets(candidate, needs)) {
       return {
         ...candidate,
-        sparkAssets: Number(position.assets) / 1e6,
         source: "first Spark USDC depositor on Core REST that qualifies",
+        candidatesChecked: checked.length,
       };
     }
   }
-  throw new Error("no depositor of the Spark USDC vault holds >= 1,000 USDC and >= 0.001 ETH on Base");
+  const first = checked.slice(0, 3).map(describeBalances).join("; ");
+  throw Object.assign(
+    new JourneyInconclusive(
+      `no Spark USDC depositor is ${describeNeeds(needs)} (checked ${checked.length}, first ${first}); pass a funded --watch-address`,
+    ),
+    { checked },
+  );
+}
+
+// Before a journey connects: the watch address still holds what this journey needs, read on chain.
+async function checkWatchBalances(t, needs) {
+  const balances = await readWatchBalances(t.baseUrl, t.watch.address);
+  t.balances = balances;
+  if (!meets(balances, needs)) {
+    throw new JourneyInconclusive(`the watch address must be ${describeNeeds(needs)} (${describeBalances(balances)})`);
+  }
+  return balances;
 }
 
 // ---------- journeys ----------
@@ -396,7 +488,10 @@ async function vaultDeposit(t) {
     await openSparkConnected(t);
     const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
     const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
-    expect(available >= 100, `precondition: the watch wallet must hold >= 100 USDC on Base, holds ${available}`);
+    expect(
+      available >= 100,
+      `${short(t.watch.address)} holds ${t.balances.baseUsdc.toFixed(2)} USDC on chain but the Supply panel shows Available: ${available}`,
+    );
     return `Supply form shows Available: ${available}`;
   });
   await t.step("Enter an amount", "type 100; the form previews the position change and enables Review", async () => {
@@ -423,12 +518,17 @@ async function vaultWithdraw(t) {
           return el && !el.hasAttribute("disabled");
         })
         .catch(() => {
-          throw new Error("precondition: Withdraw stayed disabled, so the watch wallet has no Spark USDC position");
+          throw new Error(
+            `Withdraw stayed disabled although ${short(t.watch.address)} holds ${t.balances.sparkUsdc.toFixed(2)} USDC in Spark on chain`,
+          );
         });
       await tab.click();
       const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
       const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
-      expect(available >= 50, `precondition: the position must be >= 50 USDC, is ${available}`);
+      expect(
+        available >= 50,
+        `${short(t.watch.address)} holds ${t.balances.sparkUsdc.toFixed(2)} USDC in Spark on chain but the Withdraw panel shows Available: ${available}`,
+      );
       return `Withdraw form shows Available: ${available}`;
     },
   );
@@ -688,30 +788,30 @@ async function apiRoutes(t) {
 export const JOURNEYS = {
   "earn-vault-list": { run: earnVaultList },
   "vault-page": { run: vaultPage },
-  "wallet-connect": { run: walletConnect, wallet: true },
-  "vault-deposit": { run: vaultDeposit, wallet: true },
-  "vault-withdraw": { run: vaultWithdraw, wallet: true },
+  "wallet-connect": { run: walletConnect, wallet: true, needs: NEEDS.walletConnect },
+  "vault-deposit": { run: vaultDeposit, wallet: true, needs: NEEDS.deposit },
+  "vault-withdraw": { run: vaultWithdraw, wallet: true, needs: NEEDS.withdraw },
   "borrow-markets": { run: borrowMarkets },
   "market-page": { run: marketPage },
   "legal-pages": { run: legalPages },
   "theme-toggle": { run: themeToggle },
   "not-found": { run: notFound },
-  "api-routes": { run: apiRoutes, watch: true },
+  "api-routes": { run: apiRoutes, needs: NEEDS.apiRoutes },
 };
 
 // ---------- runner ----------
 
 export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watchAddress, country, api, onProgress }) {
-  const needsWatch = ids.some((id) => JOURNEYS[id]?.wallet || JOURNEYS[id]?.watch);
+  const needs = ids.map((id) => JOURNEYS[id]?.needs).filter(Boolean);
   let watch = null;
   let watchError = null;
-  if (needsWatch) {
+  if (needs.length) {
     try {
-      watch = await resolveWatchAddress(baseUrl, watchAddress, api);
+      watch = await resolveWatchAddress(baseUrl, watchAddress, api, unionNeeds(needs));
       report.watchWallet = watch;
     } catch (error) {
-      watchError = String(error.message ?? error);
-      report.watchWallet = { error: watchError };
+      watchError = error;
+      report.watchWallet = { error: String(error.message ?? error), checked: error.checked };
     }
   }
   const browser = await chromium.launch();
@@ -741,8 +841,13 @@ export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watc
         Object.assign(feature, { status: "fail", reason: "no journey for this feature-map entry" });
         continue;
       }
-      if ((journey.wallet || journey.watch) && !watch) {
-        Object.assign(feature, { status: "fail", reason: `precondition: no watch address (${watchError})` });
+      if (journey.needs && !watch) {
+        Object.assign(
+          feature,
+          watchError instanceof JourneyInconclusive
+            ? { status: "inconclusive", reason: `inconclusive: ${watchError.message}` }
+            : { status: "fail", reason: `no watch address: ${watchError.message ?? watchError}` },
+        );
         continue;
       }
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -804,6 +909,10 @@ export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watc
             step.detail = String(error.message ?? error)
               .split("\n")[0]
               .slice(0, 400);
+            if (error instanceof JourneyInconclusive) {
+              step.inconclusive = true;
+              throw error;
+            }
             throw new Error(`${action}: ${step.detail}`);
           } finally {
             step.ms = Date.now() - t0;
@@ -821,8 +930,23 @@ export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watc
         },
       };
       try {
+        if (journey.needs) {
+          await t.step(
+            "Check the watch address on chain",
+            `before connecting, the watch address is ${describeNeeds(journey.needs)} (read through /api/rpc/8453)`,
+            () => checkWatchBalances(t, journey.needs),
+          );
+        }
         await journey.run(t);
       } catch (error) {
+        if (error instanceof JourneyInconclusive) {
+          feature.status = "inconclusive";
+          feature.reason = `inconclusive: ${String(error.message).slice(0, 500)}`;
+          feature.durationMs = Date.now() - started;
+          await context.close();
+          onProgress?.();
+          continue;
+        }
         feature.status = "fail";
         feature.reason = String(error.message ?? error)
           .split("\n")[0]

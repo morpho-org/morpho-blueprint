@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // verify-blueprint: boot the Blueprint app, check it is worth driving, drive every feature-map entry
 // like a user and write a pass/fail JSON report with screenshots. Every command prints one JSON object
-// on stdout. See ../SKILL.md.
+// on stdout. Exit 0: ok. Exit 1: a check or journey failed. Exit 3: nothing failed, but a journey was
+// inconclusive (the watch address lacked a balance it needs). See ../SKILL.md.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -455,37 +456,46 @@ async function driveAll(opts) {
       onProgress: write,
     });
   }
-  if (doctor.ok && report.features.some((f) => f.status !== "pass")) {
+  if (doctor.ok && report.features.some((f) => f.status === "fail")) {
     const quota = await probeQuota(morphoApiTarget(envPresence().env));
     report.quotaAfterRun = { status: quota.status, detail: quota.detail };
     if (quota.limited) {
       for (const f of report.features) {
-        if (f.status !== "pass" && f.serverErrors?.length) {
-          f.inconclusive = true;
-          f.reason = `${f.reason} (inconclusive: Core REST quota ran out during the run, rerun after the window resets)`;
+        if (f.status === "fail" && f.serverErrors?.length) {
+          f.quotaLimited = true;
+          f.reason = `${f.reason} (maybe the Core REST quota, which ran out during the run: rerun after the window resets)`;
         }
       }
     }
   }
-  const passed = report.features.filter((f) => f.status === "pass").length;
+  const withStatus = (status) => report.features.filter((f) => f.status === status);
+  const failed = withStatus("fail");
+  const inconclusive = withStatus("inconclusive");
   const mapGaps = cov.withoutJourney.length + cov.withoutMapEntry.length;
   report.summary = {
     total: report.features.length,
-    passed,
-    failed: report.features.length - passed,
-    inconclusive: report.features.filter((f) => f.inconclusive).length,
+    passed: withStatus("pass").length,
+    failed: failed.length,
+    inconclusive: inconclusive.map((f) => f.id),
+    quotaLimited: failed.filter((f) => f.quotaLimited).map((f) => f.id),
     mapGaps,
-    ok: report.features.length > 0 && passed === report.features.length && mapGaps === 0,
+    ok: report.features.length > 0 && withStatus("pass").length === report.features.length && mapGaps === 0,
   };
   report.finishedAt = new Date().toISOString();
   write();
-  out({
-    ok: report.summary.ok,
-    report: path.join(outDir, "report.json"),
-    revision: report.revision,
-    summary: report.summary,
-    failed: report.features.filter((f) => f.status !== "pass").map((f) => ({ id: f.id, reason: f.reason })),
-  });
+  const reasons = (features) => features.map((f) => ({ id: f.id, reason: f.reason }));
+  const code = report.summary.ok ? 0 : failed.length || mapGaps || !report.features.length ? 1 : 3;
+  out(
+    {
+      ok: report.summary.ok,
+      report: path.join(outDir, "report.json"),
+      revision: report.revision,
+      summary: report.summary,
+      failed: reasons(failed),
+      inconclusive: reasons(inconclusive),
+    },
+    code,
+  );
 }
 
 // ---------- cleanup ----------
