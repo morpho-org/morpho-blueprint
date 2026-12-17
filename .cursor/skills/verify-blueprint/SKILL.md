@@ -162,13 +162,7 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
   `drive-all` used about 765 of them, and on 2026-12-17 the second run of the hour ran out mid-run:
   wallet-connect failed on a 500 from the positions route, not on the build under test.
 - A launched instance keeps polling Core REST. Stop it with `cleanup` as soon as the run ends.
-- Mainnet JSON-RPC batches fail locally: the Development `MAINNET_RPC_URL_1` rejects batches larger
-  than 3, and with the Preview variables a batch of 8 through `/api/rpc/1` answers 500 (both checked
-  2026-12-17). Mainnet has no fallback RPC in the config, so deposit or withdraw simulation on a
-  mainnet vault fails locally. The journeys use the Base Spark USDC vault, whose chain falls back to `BASE_RPC_URL_2`.
-- The Preview RPCs for mainnet and Base are drpc's free public endpoints, whose rate limit is per IP
-  and shared across chains: about 50 quick Base reads make `eth.drpc.org` answer 429 for a few
-  seconds (checked 2026-12-17). The OFAC screen reads that mainnet RPC directly, so it can fail closed
-  right after a busy run.
+- RPC: Preview and Development set one Morpho eRPC endpoint per chain as `<CHAIN>_RPC_URL_1` and no
+  `_2` fallback; a batch of 8 through `/api/rpc/1` and `/api/rpc/8453` answers 200 on Preview.
 - `/api/country` answers 500 in production mode when `x-vercel-ip-country` is missing. Vercel always
   sends it, so the journeys send it too.
