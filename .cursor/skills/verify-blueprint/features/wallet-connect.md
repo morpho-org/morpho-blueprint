@@ -28,8 +28,8 @@ Preconditions:
   `Verify Watch Wallet`, MetaMask, Coinbase Wallet and Other Wallets.
 - **Connect.** Choose `Verify Watch Wallet`. The dialog closes and the header button reads the
   shortened address (`0x17...13aC` style).
-- **Positions.** `Your deposits` shows a dollar amount. Choose the `My positions` tab; the table
-  lists `Spark USDC Vault`.
+- **Positions.** `Your deposits` shows a non-zero dollar amount. Choose the `My positions` tab;
+  the `Spark USDC Vault` row shows the user's own deposit beside the vault's total.
 - **Disconnect.** Choose the address button, then `Disconnect`. The header shows `Connect`.
 - **QR.** Choose `Connect`, then `Other Wallets`. The dialog reads `Scan with Phone` and draws a QR
   code. Choose `Copy to Clipboard`; the clipboard holds `wc:<64 hex>@2?...relay-protocol=irn...`.
@@ -43,4 +43,7 @@ Preconditions:
 - The watch wallet stands in for a real extension. It answers accounts, chain and permission
   requests itself, forwards reads to the app's `/api/rpc`, and rejects signing.
 - `connected-positions` reads Core REST user positions; a 429 from the keyless public API fails it.
+  When positions fail to load, `Your deposits` reads `$0.00` and `My positions` lists every vault
+  with `-` deposits, so the step checks the amounts, not only that the row exists (a run on
+  2026-12-17 passed the old check that way while the endpoint answered 500).
 - ConnectKit warns that `metadata.url` differs from the page URL locally; that warning is expected.

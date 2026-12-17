@@ -220,12 +220,16 @@ async function walletConnect(t) {
   });
   await t.step(
     "See the connected positions",
-    "Your deposits fills in and My positions lists the Spark USDC vault",
+    "Your deposits shows a non-zero total and My positions lists the Spark USDC vault with its deposit",
     async () => {
-      const deposits = await waitForText(page.getByRole("button", { name: /^Your deposits/ }), /\$\d/);
+      const deposits = await waitForText(
+        page.getByRole("button", { name: /^Your deposits/ }),
+        /\$(?:0\.\d*[1-9]|[1-9])/,
+      );
       await page.getByRole("tab", { name: "My positions" }).click();
-      await page.locator('main article a[href^="/earn/"]').filter({ hasText: SPARK_USDC_BASE.name }).first().waitFor();
-      return `${deposits}; My positions lists ${SPARK_USDC_BASE.name}`;
+      const row = page.locator('main article a[href^="/earn/"]').filter({ hasText: SPARK_USDC_BASE.name }).first();
+      const rowText = await waitForText(row, /\$\d[\s\S]*\$\d/);
+      return `${deposits}; My positions lists ${SPARK_USDC_BASE.name}: ${rowText.slice(0, 120)}`;
     },
   );
   await t.shot("connected-positions");
