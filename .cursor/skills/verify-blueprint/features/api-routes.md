@@ -49,4 +49,5 @@ Preconditions:
 - OFAC screening reads the sanctions oracle through `MAINNET_RPC_URL_1` directly and fails closed: an
   RPC error answers `true`. On 2026-12-17 the Preview mainnet RPC answered "Public endpoint rate
   limit" and the step failed with `expected false, got true` (the server log names the RPC failure).
-  That is the environment, not the build; rerun with a working mainnet RPC.
+  That is the environment, not the build. The journey now reads the server log and reports the step
+  `inconclusive` when it shows the fail-closed path; rerun with a working mainnet RPC.

@@ -1,7 +1,7 @@
 // Journeys for every feature-map entry in ../features/. Each journey drives the app the way a user
 // does and records each action with the state it produced. A journey fails on its first unmet
 // expectation, on an uncaught page error, on the app's error boundary or on a same-origin 5xx.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,8 +56,13 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-// The journey could not test the app: the watch address lacks a balance outside the app's control.
+// The journey could not test the app: the watch address lacks a balance outside the app's control, or a
+// service the app depends on failed in a way the app handles by design.
 export class JourneyInconclusive extends Error {}
+
+// The server log written since `from` (a byte offset), to see which path a request took on the server.
+const serverLogSince = (logFile, from) => (logFile ? readFileSync(logFile).subarray(from).toString("utf8") : "");
+const serverLogSize = (logFile) => (logFile ? statSync(logFile).size : 0);
 
 // A table row's cells, read by their column header, so each figure is reported under its own label.
 async function readRowCells(row, columns) {
@@ -727,9 +732,20 @@ async function apiRoutes(t) {
     expectStatus: 200,
     check: (text) => `chains ${Object.keys(JSON.parse(text)).join(",")}`,
   });
+  const ofacLogFrom = serverLogSize(t.logFile);
   await call("OFAC screening", "GET", `${account}/is-ofac-sanctioned`, {
     expectStatus: 200,
     check: (text) => {
+      // The screen fails closed: when the sanctions oracle read fails, the route answers true without
+      // screening, so that answer says nothing about the build and the step must never pass on it.
+      const failedClosed = serverLogSince(t.logFile, ofacLogFrom)
+        .split("\n")
+        .some((line) => line.includes(`Unable to screen ${t.watch.address}`) && line.includes("failing closed"));
+      if (failedClosed) {
+        throw new JourneyInconclusive(
+          "OFAC screening could not read the sanctions oracle through MAINNET_RPC_URL_1 and failed closed (server log), so it screened nothing; rerun with a working mainnet RPC",
+        );
+      }
       expect(text.trim() === "false", `expected false, got ${text}`);
       return "false";
     },
@@ -801,7 +817,18 @@ export const JOURNEYS = {
 
 // ---------- runner ----------
 
-export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watchAddress, country, api, onProgress }) {
+export async function runJourneys({
+  chromium,
+  baseUrl,
+  logFile,
+  outDir,
+  ids,
+  report,
+  watchAddress,
+  country,
+  api,
+  onProgress,
+}) {
   const needs = ids.map((id) => JOURNEYS[id]?.needs).filter(Boolean);
   let watch = null;
   let watchError = null;
@@ -895,6 +922,7 @@ export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watc
       const t = {
         page,
         baseUrl,
+        logFile,
         country,
         watch,
         api,

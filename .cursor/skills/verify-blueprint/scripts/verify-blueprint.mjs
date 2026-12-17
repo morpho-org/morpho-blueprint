@@ -447,6 +447,7 @@ async function driveAll(opts) {
     await runJourneys({
       chromium: pw.chromium,
       baseUrl: instance.baseUrl,
+      logFile: instance.logFile,
       outDir,
       ids: selected,
       report,
