@@ -11,7 +11,8 @@ signs or sends a transaction.
 
 All commands run from the repository root and print one JSON object on stdout. Exit code 0 means
 `"ok": true`, 1 that a check or journey failed, and 3 (`drive-all` only) that nothing failed but a
-journey was inconclusive because the watch address lacked a balance it needs.
+journey was inconclusive: the watch address lacked a balance it needs, or OFAC screening failed
+closed (see Evidence).
 
 ```bash
 V=.cursor/skills/verify-blueprint/scripts/verify-blueprint.mjs
@@ -129,6 +130,9 @@ Each run writes `~/.cache/verify-blueprint/runs/<label or timestamp>/`:
   each failed feature with a same-origin 5xx is flagged `quotaLimited` and listed in
   `summary.quotaLimited`: the API routes turn the upstream 429 into a 500, so the failure may be
   the quota, not the build. Rerun those after the window resets.
+  api-routes is `inconclusive`, never a pass, when the server log shows its OFAC screen failed
+  closed: the app answers `true` without screening when the sanctions oracle read fails, so that
+  answer proves nothing about the build.
 - `<feature>/<nn>-<state>.png`: the state after each key action, plus `failure.png` when a
   journey fails.
 
@@ -162,5 +166,9 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
   than 3, and with the Preview variables a batch of 8 through `/api/rpc/1` answers 500 (both checked
   2026-12-17). Mainnet has no fallback RPC in the config, so deposit or withdraw simulation on a
   mainnet vault fails locally. The journeys use the Base Spark USDC vault, whose chain falls back to `BASE_RPC_URL_2`.
+- The Preview RPCs for mainnet and Base are drpc's free public endpoints, whose rate limit is per IP
+  and shared across chains: about 50 quick Base reads make `eth.drpc.org` answer 429 for a few
+  seconds (checked 2026-12-17). The OFAC screen reads that mainnet RPC directly, so it can fail closed
+  right after a busy run.
 - `/api/country` answers 500 in production mode when `x-vercel-ip-country` is missing. Vercel always
   sends it, so the journeys send it too.
