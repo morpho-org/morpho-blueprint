@@ -26,6 +26,9 @@ Preconditions:
 
 - **Open.** Open the vault URL. The heading reads `Steakhouse USDC`, the page shows
   `Chain: Ethereum`, `Total deposits` shows a dollar amount and `Net APY (1d)` a percentage.
+  The step reports them labelled (`{"total_deposits": "$52.37M", ...}`) and fails when Total
+  deposits is more than 1% off Core REST's `/state` `total_assets`, scaled by the asset's
+  decimals and multiplied by its price, read from the API the run uses.
 - **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
   role), and the exposure table has links to `/borrow/1/<marketId>`.
 - **Range.** Choose `1M` in the Deposits card. The chart's x axis labels change.

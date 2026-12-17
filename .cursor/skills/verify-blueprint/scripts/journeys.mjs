@@ -28,6 +28,15 @@ function parseAmount(text) {
   const scale = { K: 1e3, M: 1e6, B: 1e9 }[match[2]] ?? 1;
   return Number(match[1].replace(/,/g, "")) * scale;
 }
+const usd = (text) => /\$[\d.,]+[KMB]?/.exec(digits(text))?.[0] ?? null;
+const formatUsd = (value) =>
+  new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    notation: "compact",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
 
 async function waitForText(locator, pattern, timeout = STEP_TIMEOUT) {
   const deadline = Date.now() + timeout;
@@ -45,6 +54,62 @@ async function waitForText(locator, pattern, timeout = STEP_TIMEOUT) {
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+// A table row's cells, read by their column header, so each figure is reported under its own label.
+async function readRowCells(row, columns) {
+  const headerIndexes = (link, labels) => {
+    const article = link.closest("article");
+    if (!article) return null;
+    const index = (label) => {
+      const header = [...article.querySelectorAll("div")].find(
+        (el) => !el.closest("a") && el.textContent.trim() === label,
+      );
+      let cell = header;
+      while (cell && cell.parentElement?.children.length !== link.children.length) cell = cell.parentElement;
+      return cell ? [...cell.parentElement.children].indexOf(cell) : -1;
+    };
+    return labels.map(index);
+  };
+  // The row re-renders while positions load; a detached row has no article, so read it again.
+  let indexes = null;
+  for (const deadline = Date.now() + STEP_TIMEOUT; !indexes && Date.now() < deadline; ) {
+    indexes = await row.evaluate(headerIndexes, Object.keys(columns)).catch(() => null);
+    if (!indexes) await new Promise((r) => setTimeout(r, 250));
+  }
+  expect(indexes, "the row never settled under its table header");
+  const cells = {};
+  for (const [i, [label, key]] of Object.entries(columns).entries()) {
+    expect(indexes[i] >= 0, `no "${label}" column in the table header`);
+    cells[key] = usd(await waitForText(row.locator(":scope > *").nth(indexes[i]), /\$\d/));
+  }
+  return cells;
+}
+
+// Total Deposits as the app derives it (adapters.ts toRestVaultSummaryBase): Core REST's /state
+// total_assets, scaled by the asset's decimals, times its USD price, read from the API the run uses.
+const DEPOSITS_TOLERANCE = 0.01;
+async function checkTotalDeposits(api, { chainId, address }, shown) {
+  expect(shown, "no Total Deposits figure to check");
+  const get = async (route) => {
+    const response = await fetch(`${api.base}${route}`, { headers: api.key ? { "x-api-key": api.key } : {} });
+    if (!response.ok) throw new Error(`Core REST ${route} answered ${response.status}`);
+    return (await response.json()).data;
+  };
+  const vault = `/v0/vaults-v1/${chainId}:${address}`;
+  const [root, state] = await Promise.all([get(vault), get(`${vault}/state`)]);
+  const { price } = await get(`/v0/tokens/${chainId}:${root.asset.address}/price`);
+  const expected = (Number(state.total_assets) / 10 ** root.asset.decimals) * price;
+  const drift = Math.abs(parseAmount(shown) - expected) / expected;
+  const evidence = {
+    core_rest_total_deposits: formatUsd(expected),
+    drift: `${(drift * 100).toFixed(2)}%`,
+  };
+  expect(
+    drift <= DEPOSITS_TOLERANCE,
+    `Total Deposits ${shown} is ${evidence.drift} off Core REST /state total_assets x price (${evidence.core_rest_total_deposits}, ${api.kind})`,
+  );
+  return evidence;
 }
 
 const short = (address) => `${address.slice(0, 4)}...${address.slice(-4)}`;
@@ -136,14 +201,23 @@ async function earnVaultList(t) {
 async function vaultPage(t) {
   const { page } = t;
   const main = page.locator("main");
-  await t.step("Open a vault page", "/earn/1/<Steakhouse USDC> shows its header and key metrics", async () => {
-    await page.goto(`${t.baseUrl}/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
-    await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
-    await waitForText(main, /Chain: Ethereum/);
-    const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
-    const apy = await waitForText(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), /\d%/);
-    return `${deposits}; ${apy}`;
-  });
+  await t.step(
+    "Open a vault page",
+    "/earn/1/<Steakhouse USDC> shows its header and key metrics; Total deposits is within 1% of Core REST",
+    async () => {
+      await page.goto(`${t.baseUrl}/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
+      await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
+      await waitForText(main, /Chain: Ethereum/);
+      const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
+      const total_deposits = usd(deposits.replace(/^Total deposits/, ""));
+      const apy = await waitForText(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), /\d%/);
+      return {
+        total_deposits,
+        ...(await checkTotalDeposits(t.api, STEAKHOUSE_USDC, total_deposits)),
+        net_apy_1d: /[\d.]+%/.exec(apy)?.[0] ?? null,
+      };
+    },
+  );
   await t.step(
     "Read the charts and allocation",
     "Deposits and APY charts render; the exposure table lists markets",
@@ -220,7 +294,7 @@ async function walletConnect(t) {
   });
   await t.step(
     "See the connected positions",
-    "Your deposits shows a non-zero total and My positions lists the Spark USDC vault with its deposit",
+    "Your deposits shows a non-zero total; My positions lists the Spark USDC vault with its deposit and a Total Deposits within 1% of Core REST",
     async () => {
       const deposits = await waitForText(
         page.getByRole("button", { name: /^Your deposits/ }),
@@ -228,8 +302,13 @@ async function walletConnect(t) {
       );
       await page.getByRole("tab", { name: "My positions" }).click();
       const row = page.locator('main article a[href^="/earn/"]').filter({ hasText: SPARK_USDC_BASE.name }).first();
-      const rowText = await waitForText(row, /\$\d[\s\S]*\$\d/);
-      return `${deposits}; My positions lists ${SPARK_USDC_BASE.name}: ${rowText.slice(0, 120)}`;
+      const cells = await readRowCells(row, { "Your Deposits": "your_deposits", "Total Deposits": "total_deposits" });
+      return {
+        your_deposits_all_vaults: usd(deposits.replace(/^Your deposits/, "")),
+        vault: SPARK_USDC_BASE.name,
+        ...cells,
+        ...(await checkTotalDeposits(t.api, SPARK_USDC_BASE, cells.total_deposits)),
+      };
     },
   );
   await t.shot("connected-positions");
@@ -713,6 +792,7 @@ export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watc
         baseUrl,
         country,
         watch,
+        api,
         async step(action, expectation, fn) {
           const step = { action, expect: expectation, ok: false, detail: null, ms: 0 };
           feature.steps.push(step);

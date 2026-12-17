@@ -29,7 +29,11 @@ Preconditions:
 - **Connect.** Choose `Verify Watch Wallet`. The dialog closes and the header button reads the
   shortened address (`0x17...13aC` style).
 - **Positions.** `Your deposits` shows a non-zero dollar amount. Choose the `My positions` tab;
-  the `Spark USDC Vault` row shows the user's own deposit beside the vault's total.
+  the `Spark USDC Vault` row shows the user's own deposit beside the vault's total. The step reads
+  the `Your Deposits` and `Total Deposits` cells by their column header and reports them labelled
+  (`{"your_deposits": "$37.10K", "total_deposits": "$28.15M", ...}`). It fails when Total
+  Deposits is more than 1% off Core REST's `/state` `total_assets`, scaled by the asset's
+  decimals and multiplied by its price, read from the API the run uses.
 - **Disconnect.** Choose the address button, then `Disconnect`. The header shows `Connect`.
 - **QR.** Choose `Connect`, then `Other Wallets`. The dialog reads `Scan with Phone` and draws a QR
   code. Choose `Copy to Clipboard`; the clipboard holds `wc:<64 hex>@2?...relay-protocol=irn...`.
@@ -46,4 +50,8 @@ Preconditions:
   When positions fail to load, `Your deposits` reads `$0.00` and `My positions` lists every vault
   with `-` deposits, so the step checks the amounts, not only that the row exists (a run on
   2026-12-17 passed the old check that way while the endpoint answered 500).
+- Never record a row's text as evidence for a figure. The row text is the visible text, then the
+  ARIA text, and NumberFlow cells draw their digits in a shadow root the visible text skips. With
+  the internal API the plain-text Curator AUC cell comes first, so a 120-character excerpt showed
+  SparkDAO's AUC ($588.59M) and cut before Total Deposits ($28.15M) (MORP-1871, 2026-12-17).
 - ConnectKit warns that `metadata.url` differs from the page URL locally; that warning is expected.
