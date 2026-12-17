@@ -10,7 +10,8 @@ of the feature map in `features/` with Playwright, and writes a report plus scre
 signs or sends a transaction.
 
 All commands run from the repository root and print one JSON object on stdout. Exit code 0 means
-`"ok": true`.
+`"ok": true`, 1 that a check or journey failed, and 3 (`drive-all` only) that nothing failed but a
+journey was inconclusive because the watch address lacked a balance it needs.
 
 ```bash
 V=.cursor/skills/verify-blueprint/scripts/verify-blueprint.mjs
@@ -83,6 +84,25 @@ driven. Options:
 - `--label <name>` names the run directory; `--out <dir>` overrides it.
 - `--watch-address <0x...>` pins the watch wallet's address. Pin it when comparing two runs, such as
   before and after a change.
+
+The watch wallet journeys (`wallet-connect`, `vault-deposit`, `vault-withdraw`) and `api-routes`
+need a public Base address with funds. Without `--watch-address`, `drive-all` takes the first of up
+to 60 Spark USDC depositors on Core REST that holds what every selected journey needs. Before each of
+those journeys connects, its first step, `Check the watch address on chain`, reads the address's
+code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through the app's own
+`/api/rpc/8453`, for a pinned address too:
+
+| Journey | Needs on Base |
+| --- | --- |
+| `wallet-connect` | an EOA with 0.01 USDC in Spark |
+| `vault-deposit` | an EOA with 100 USDC and 0.001 ETH |
+| `vault-withdraw` | an EOA with 50 USDC in Spark and 0.001 ETH |
+| `api-routes` | 0.01 USDC in Spark |
+
+When the address falls short, or no depositor qualifies, the journey is `inconclusive` with every
+balance read in its reason: neither a pass nor an app failure. Pass a funded `--watch-address`;
+never lower the amounts. A failing `/api/rpc/8453` read fails the journey, since the wallet reads
+through it too.
 - `--country <ISO>` is the `x-vercel-ip-country` sent on same-origin requests (default `FR`).
 - `--playwright-from <dir>` loads Playwright from another install.
 
@@ -100,13 +120,15 @@ Each run writes `~/.cache/verify-blueprint/runs/<label or timestamp>/`:
 
 - `report.json` (`schema: verify-blueprint/report@1`): the revision (commit, dirty flag, Next
   build id, mode), the doctor result, the map/journey coverage, the watch wallet (address and the
-  balances it had), and per feature its `status`, its `reason` on failure, every step with the
+  balances it had, or the depositors checked when none qualified), and per feature its `status`
+  (`pass`, `fail` or `inconclusive`), its `reason` when it did not pass, every step with the
   action, expectation, observed detail and time, screenshots, page errors, same-origin 5xx,
-  console errors, third-party failures, ignored requests and wallet requests.
+  console errors, third-party failures, ignored requests and wallet requests. `summary` counts
+  `passed` and `failed` and lists the `inconclusive` feature ids.
   When a feature failed, `quotaAfterRun` records one more Core REST probe. If it answers 429,
-  each failed feature with a same-origin 5xx is marked `inconclusive`: the API routes turn the
-  upstream 429 into a 500, so the failure may be the quota, not the build. Rerun those after the
-  window resets; `summary.inconclusive` counts them.
+  each failed feature with a same-origin 5xx is flagged `quotaLimited` and listed in
+  `summary.quotaLimited`: the API routes turn the upstream 429 into a 500, so the failure may be
+  the quota, not the build. Rerun those after the window resets.
 - `<feature>/<nn>-<state>.png`: the state after each key action, plus `failure.png` when a
   journey fails.
 
@@ -117,8 +139,9 @@ Proof standards:
 - Record the action and the resulting state, not only the final screen.
 - The only stand-ins sit at production boundaries: the watch wallet replaces a browser extension,
   and `x-vercel-ip-country` replaces Vercel's edge header. Data, RPC and WalletConnect are live.
-- A missing precondition fails the journey with a `precondition:` reason. Never weaken a journey to
-  get a pass; fix the environment or record it in the feature's Gotchas.
+- A missing precondition in the environment fails the journey with a `precondition:` reason. A
+  watch address without the funds a journey needs makes it `inconclusive`. Never weaken a journey
+  to get a pass; fix the environment or record it in the feature's Gotchas.
 - A run proves the commit in `report.revision` only. If `dirty` is true, it proves uncommitted code.
 - Compare two runs by feature `status` and screenshots; numbers move with live data.
 

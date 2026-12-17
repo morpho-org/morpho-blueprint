@@ -21,7 +21,8 @@ the user's deposits and positions; the account modal disconnects.
 
 Preconditions:
 
-- `doctor` passes and the watch address holds a Spark USDC position on Base.
+- `doctor` passes and the watch address is an EOA holding at least 0.01 USDC in Spark USDC on Base,
+  read on chain before the journey connects; otherwise the journey is `inconclusive`.
 - The browser context injects `scripts/watch-wallet.js`, announced as `Verify Watch Wallet`.
 
 - **Wallet list.** On `/earn`, choose `Connect`. A dialog titled `Connect Wallet` lists

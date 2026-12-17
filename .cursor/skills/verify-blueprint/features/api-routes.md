@@ -22,7 +22,9 @@ app also serves `robots.txt`, `sitemap.xml` and a web manifest.
 
 Preconditions:
 
-- `doctor` passes and a watch address is resolved (it holds a Base vault position).
+- `doctor` passes and a watch address is resolved that holds at least 0.01 USDC in Spark USDC on
+  Base, read on chain first; otherwise the journey is `inconclusive`. A position in another Base
+  vault does not count.
 
 - **RPC.** `POST /api/rpc/8453` `eth_chainId` with an `Origin` answers 200 `0x2105`;
   `eth_sendRawTransaction` answers 404; no `Origin` answers 401; `/api/rpc/5` answers 400.
@@ -44,3 +46,7 @@ Preconditions:
 - The positions routes fan out many Core REST reads. Without the Preview env they hit the keyless
   public API (5,000 requests per hour per IP) and answer 500 once it is spent.
 - On Vercel, the CSP report becomes an analytics event; locally it goes nowhere.
+- OFAC screening reads the sanctions oracle through `MAINNET_RPC_URL_1` directly and fails closed: an
+  RPC error answers `true`. On 2026-12-17 the Preview mainnet RPC answered "Public endpoint rate
+  limit" and the step failed with `expected false, got true` (the server log names the RPC failure).
+  That is the environment, not the build; rerun with a working mainnet RPC.

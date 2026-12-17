@@ -21,11 +21,12 @@ Review dialog with the summary and a Supply button that would start signing.
 Preconditions:
 
 - `doctor` passes, including `rpc-batch-base`.
-- The watch address holds at least 100 USDC and some ETH on Base. The journey uses
+- The watch address is an EOA holding at least 100 USDC and 0.001 ETH on Base, read on chain
+  before the journey connects; otherwise the journey is `inconclusive`. The journey uses
   `Spark USDC Vault` (`/earn/8453/0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A`).
 
 - **Connect.** Open the vault and connect `Verify Watch Wallet`. The Supply panel shows
-  `Available: <balance>` of at least 100.
+  `Available: <balance>` of at least 100; less fails, since the address holds at least 100 on chain.
 - **Amount.** Type `100` into `Supply USDC`. The button changes from `Enter an amount` to
   `Review` and the panel shows `Supplied <before> <after>`.
 - **Review.** Choose `Review`; the button reads `Simulating`. A dialog named `Review` shows
@@ -44,5 +45,5 @@ Preconditions:
   500. Mainnet has no `_2` fallback in `src/config/index.ts`, so the same journey on a mainnet
   vault fails locally. That is why the journey uses a Base vault;
   `doctor` reports the mainnet limit as a warning.
-- If the watch address spends its USDC, the first step fails with a `precondition:` reason; pass a
+- If the watch address spends its USDC, the on-chain check makes the journey `inconclusive`; pass a
   different `--watch-address`.

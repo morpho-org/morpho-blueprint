@@ -16,7 +16,8 @@ has no journey or a journey has no file.
   Blueprint API routes on, as on Preview and Production), Merkl, and the RPC URLs from `.env.local`.
 - Wallet journeys use a watch-only injected wallet (`scripts/watch-wallet.js`) for a public address
   that holds Base USDC, Base ETH and a Spark USDC position. `drive-all` picks it from Core REST
-  unless `--watch-address` is given, and records it in the report.
+  unless `--watch-address` is given, and records it in the report. Each journey that uses it reads
+  its balances on chain before it connects (see the table in `SKILL.md`).
 
 ## Driving conventions
 
@@ -40,7 +41,10 @@ has no journey or a journey has no file.
 - A feature fails on its first unmet step, an uncaught page error, the app's error boundary
   (`Oops! Something went wrong.`) or a same-origin 5xx. A missing precondition is a failure whose
   reason starts with `precondition:`; it is never skipped or reported through another path.
-- `drive-all` exits 0 only when every mapped feature passes and the map and journeys match.
+- A watch address that lacks the funds a journey needs, read on chain before it connects, makes the
+  journey `inconclusive` with a reason that starts with `inconclusive:` and lists the balances.
+- `drive-all` exits 0 only when every mapped feature passes and the map and journeys match. It exits
+  3 when nothing failed but a journey was inconclusive, and 1 otherwise.
 
 ## Feature entry contract
 

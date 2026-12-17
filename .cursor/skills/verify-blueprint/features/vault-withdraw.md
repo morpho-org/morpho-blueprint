@@ -21,7 +21,8 @@ a Withdraw button that would start signing.
 Preconditions:
 
 - `doctor` passes, including `rpc-batch-base`.
-- The watch address holds at least 50 USDC in `Spark USDC Vault` on Base.
+- The watch address is an EOA holding at least 50 USDC in `Spark USDC Vault` and 0.001 ETH on Base,
+  read on chain before the journey connects; otherwise the journey is `inconclusive`.
 
 - **Tab.** Open the vault and connect. The `Withdraw` tab becomes enabled; choose it. The panel
   shows `Available: <position>` of at least 50.
@@ -35,6 +36,6 @@ Preconditions:
 ## Gotchas
 
 - The Withdraw tab latches enabled once a position loads; with no position it stays disabled with a
-  tooltip, and the journey fails with a `precondition:` reason.
+  tooltip. The on-chain check has already confirmed a position, so a disabled tab fails the journey.
 - The same RPC batch limits as `vault-deposit` apply.
 - Never choose the dialog's `Withdraw` button.
