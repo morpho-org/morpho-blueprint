@@ -23,15 +23,23 @@ node $V cleanup                    # stop what launch started; evidence stays
 
 ## Launch
 
-Prerequisites: `pnpm install --frozen-lockfile`, and the Vercel Development variables in a
-git-ignored `.env.local`:
+Prerequisites: `pnpm install --frozen-lockfile`, and the Vercel Preview variables in a
+git-ignored `.env.local` (check `git check-ignore .env.local` first):
 
 ```bash
 vercel link --yes --project morpho-blueprint --scope morpho-addmo --token "$VERCEL_TOKEN"
-vercel env pull .env.local --environment development --yes --token "$VERCEL_TOKEN"
+vercel env pull .env.local --environment=preview --yes --token "$VERCEL_TOKEN"
 ```
 
-Never print, commit or screenshot `.env.local` values. Only variable names reach the report.
+The Preview env is required, not the Development one: it carries `MORPHO_INTERNAL_API_URL` and
+`MORPHO_INTERNAL_API_KEY`, so Core REST reads go to the internal deployment and the Blueprint API
+routes turn on, as on Preview and Production. Without them the app falls back to the keyless public
+API, which runs a different code path and rate-limits a full run. `doctor` fails when either is
+missing. The pull also writes Vercel system variables (`VERCEL_*`, `TURBO_*`); the app reads none
+of them, and you may delete them.
+
+Never print, commit or screenshot `.env.local` values. Only variable names reach the report. Runs
+stay read-only: the watch wallet refuses every signature.
 
 `launch` refuses a port that is already taken, and it refuses to start a second instance on the same
 port. By default it runs `pnpm exec next build` and then `pnpm exec next start -p 3210 -H 127.0.0.1`
@@ -57,8 +65,9 @@ including the server log at `<key>-<port>.log` and the build log at `.log.build`
 - `/earn` does not answer with vault rows;
 - the Base RPC rejects a batch of 8 calls through `/api/rpc/8453` (deposit and withdraw simulate
   there). The mainnet batch result is reported as a warning only;
-- required variables are missing (`NEXT_PUBLIC_REOWN_PROJECT_ID`, `MAINNET_RPC_URL_1`, `BASE_RPC_URL_1`);
-- Core REST answers anything but 200. A 429 means the keyless public API quota is spent;
+- required variables are missing (`NEXT_PUBLIC_REOWN_PROJECT_ID`, `MAINNET_RPC_URL_1`, `BASE_RPC_URL_1`,
+  `MORPHO_INTERNAL_API_URL`, `MORPHO_INTERNAL_API_KEY`);
+- Core REST, as the app reaches it, answers anything but 200. A 429 names the rate-limited target;
 - Playwright cannot be loaded.
 
 Each failed check carries a `hint` that says what to do.
@@ -121,14 +130,14 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
 
 ## Known environment limits (checked 2026-12-17)
 
-- The Vercel Development variables have no `MORPHO_API_KEY`, so Core REST is the keyless public API:
-  5,000 requests per hour per IP. A launch and one full `drive-all` use a large share of that, so
-  two back-to-back runs from one machine can hit 429. Set `MORPHO_API_KEY` in `.env.local` when you
-  have one. Otherwise `doctor` fails and the run stops, and you wait for the window to reset.
-  The quota can also run out mid-run: a launched instance keeps polling, so stop it with `cleanup`
-  as soon as the run ends.
-- The Development `MAINNET_RPC_URL_1` rejects JSON-RPC batches larger than 3, and mainnet has no
-  fallback RPC in the config, so deposit or withdraw simulation on a mainnet vault fails in that
-  environment. The journeys use the Base Spark USDC vault, whose chain falls back to `BASE_RPC_URL_2`.
+- The skill needs the Preview env. The Development env has no internal API variables, so the app
+  falls back to the keyless public API (5,000 requests per hour per IP). A launch plus one
+  `drive-all` used about 765 of them, and on 2026-12-17 the second run of the hour ran out mid-run:
+  wallet-connect failed on a 500 from the positions route, not on the build under test.
+- A launched instance keeps polling Core REST. Stop it with `cleanup` as soon as the run ends.
+- Mainnet JSON-RPC batches fail locally: the Development `MAINNET_RPC_URL_1` rejects batches larger
+  than 3, and with the Preview variables a batch of 8 through `/api/rpc/1` answers 500 (both checked
+  2026-12-17). Mainnet has no fallback RPC in the config, so deposit or withdraw simulation on a
+  mainnet vault fails locally. The journeys use the Base Spark USDC vault, whose chain falls back to `BASE_RPC_URL_2`.
 - `/api/country` answers 500 in production mode when `x-vercel-ip-country` is missing. Vercel always
   sends it, so the journeys send it too.

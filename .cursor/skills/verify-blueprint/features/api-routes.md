@@ -41,6 +41,6 @@ Preconditions:
 - `/api/country` answers 500 when the request has no `x-vercel-ip-country` header and the server
   runs in production mode (`Response.json(undefined)`). Vercel always sets the header, so the
   journey sends it as the edge would.
-- The positions routes fan out many Core REST reads; the keyless public API allows 5,000 requests
-  per hour per IP, after which they answer 500.
+- The positions routes fan out many Core REST reads. Without the Preview env they hit the keyless
+  public API (5,000 requests per hour per IP) and answer 500 once it is spent.
 - On Vercel, the CSP report becomes an analytics event; locally it goes nowhere.

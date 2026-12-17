@@ -42,7 +42,7 @@ Preconditions:
   phone scans it, so the journey proves the pairing offer, not a completed pairing.
 - The watch wallet stands in for a real extension. It answers accounts, chain and permission
   requests itself, forwards reads to the app's `/api/rpc`, and rejects signing.
-- `connected-positions` reads Core REST user positions; a 429 from the keyless public API fails it.
+- `connected-positions` reads Core REST user positions; a 429 or 5xx from Core REST fails it.
   When positions fail to load, `Your deposits` reads `$0.00` and `My positions` lists every vault
   with `-` deposits, so the step checks the amounts, not only that the row exists (a run on
   2026-12-17 passed the old check that way while the endpoint answered 500).

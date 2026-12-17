@@ -22,13 +22,15 @@ const DEFAULT_PORT = 3210;
 const PROBE_VAULT = "8453:0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A";
 
 // Variables the app reads at boot (src/config/index.ts). Names only: values are never printed.
-const REQUIRED_ENV = ["NEXT_PUBLIC_REOWN_PROJECT_ID", "MAINNET_RPC_URL_1", "BASE_RPC_URL_1"];
-const OPTIONAL_ENV = [
-  "NEXT_PUBLIC_URL",
-  "MORPHO_API_KEY",
-  "MORPHO_REST_API_URL",
+const REQUIRED_ENV = [
+  "NEXT_PUBLIC_REOWN_PROJECT_ID",
+  "MAINNET_RPC_URL_1",
+  "BASE_RPC_URL_1",
   "MORPHO_INTERNAL_API_URL",
   "MORPHO_INTERNAL_API_KEY",
+];
+const OPTIONAL_ENV = [
+  "NEXT_PUBLIC_URL",
   "BASE_RPC_URL_2",
   "POLYGON_RPC_URL_1",
   "UNICHAIN_RPC_URL_1",
@@ -192,7 +194,7 @@ async function launch(opts) {
   if (env.missingRequired.length) {
     fail(
       "required environment variables are missing",
-      "put them in .env.local (vercel env pull .env.local --environment development), never in git",
+      "put the Vercel Preview variables in .env.local (vercel env pull .env.local --environment=preview), never in git",
       {
         missing: env.missingRequired,
       },
@@ -338,7 +340,7 @@ async function runDoctor(port, { playwrightFrom } = {}) {
     env.missingRequired.length
       ? `missing ${env.missingRequired.join(", ")}`
       : `all present; optional present: ${env.presentOptional.join(", ") || "none"}`,
-    "vercel env pull .env.local --environment development",
+    "vercel env pull .env.local --environment=preview",
   );
   const quota = await probeQuota(morphoApiTarget(env.env));
   check("morpho-api-quota", quota.ok, quota.detail, quota.hint);
@@ -360,7 +362,7 @@ async function probeQuota(api) {
       limited,
       detail: `${api.kind} Core REST answered ${response.status}${limited ? `: ${body.slice(0, 160)}` : ""}`,
       hint: limited
-        ? "the keyless public API allows 5,000 requests per hour per IP: set MORPHO_API_KEY in .env.local, or wait for the window to reset"
+        ? `${api.kind} Core REST is rate limited: check that .env.local holds the Preview variables (vercel env pull .env.local --environment=preview), or wait for the window to reset`
         : "Core REST is unreachable",
     };
   } catch (error) {

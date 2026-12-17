@@ -10,10 +10,10 @@ has no journey or a journey has no file.
 - The app is launched by this skill (`verify-blueprint.mjs launch`) from this checkout, on
   `http://127.0.0.1:3210` by default, and `doctor` passes. Never drive an instance this skill did
   not start.
-- `.env.local` holds the Vercel Development variables (`vercel env pull .env.local --environment
-  development`). It is git-ignored; never print, commit or screenshot its values.
-- Data is live: Core REST (the public `https://api.morpho.org` unless `MORPHO_API_KEY` or an
-  internal API is configured), Merkl, and the RPC URLs from `.env.local`.
+- `.env.local` holds the Vercel Preview variables (`vercel env pull .env.local --environment=preview`). It is git-ignored;
+  never print, commit or screenshot its values.
+- Data is live: Core REST through the internal deployment in `MORPHO_INTERNAL_API_URL` (with the
+  Blueprint API routes on, as on Preview and Production), Merkl, and the RPC URLs from `.env.local`.
 - Wallet journeys use a watch-only injected wallet (`scripts/watch-wallet.js`) for a public address
   that holds Base USDC, Base ETH and a Spark USDC position. `drive-all` picks it from Core REST
   unless `--watch-address` is given, and records it in the report.

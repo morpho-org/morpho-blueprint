@@ -39,9 +39,10 @@ Preconditions:
   reject it, and the journey would fail.
 - The simulation reads chain state through `/api/rpc/8453` in batches of up to 32 calls. A
   provider that refuses large batches makes Review fail with `An unknown error occurred`.
-- The Vercel Development `MAINNET_RPC_URL_1` (checked 2026-12-17) is a free dRPC key that rejects
-  batches larger than 3, and mainnet has no `_2` fallback in `src/config/index.ts`, so the same
-  journey on a mainnet vault fails in that environment. That is why the journey uses a Base vault;
+- Mainnet batches fail locally (checked 2026-12-17): the Development `MAINNET_RPC_URL_1` is a free
+  dRPC key that rejects batches larger than 3, and with the Preview variables a batch of 8 answers
+  500. Mainnet has no `_2` fallback in `src/config/index.ts`, so the same journey on a mainnet
+  vault fails locally. That is why the journey uses a Base vault;
   `doctor` reports the mainnet limit as a warning.
 - If the watch address spends its USDC, the first step fails with a `precondition:` reason; pass a
   different `--watch-address`.
