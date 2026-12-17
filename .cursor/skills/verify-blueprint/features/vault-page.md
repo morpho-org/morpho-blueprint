@@ -1,0 +1,42 @@
+# Vault page
+
+A vault page shows one vault's header (asset, chain, curator), key metrics, its description,
+deposit and APY charts with time ranges, and the markets it allocates to, each linking to its market
+page.
+
+## Sub-features
+
+- `vault-header` shows the name, chain and curator.
+- `vault-metrics` shows Total deposits, Available liquidity and Net APY (1d).
+- `vault-charts` draws the Deposits and APY charts and switches their range (1W, 1M, 3M, All).
+- `vault-allocation` lists allocated markets and opens one.
+
+## How to get to it (user POV)
+
+- Choose a row on `/earn`.
+- Choose a vault in a market page's `Vault Allocation` table.
+- Open `/earn/<chainId>/<vaultAddress>` directly.
+
+## Driving it with verify-blueprint
+
+Preconditions:
+
+- `doctor` passes. The journey uses Steakhouse USDC on Ethereum
+  (`/earn/1/0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB`).
+
+- **Open.** Open the vault URL. The heading reads `Steakhouse USDC`, the page shows
+  `Chain: Ethereum`, `Total deposits` shows a dollar amount and `Net APY (1d)` a percentage.
+- **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
+  role), and the exposure table has links to `/borrow/1/<marketId>`.
+- **Range.** Choose `1M` in the Deposits card. The chart's x axis labels change.
+- **Follow a market.** Choose the first exposure row. The URL is `/borrow/1/<64-hex id>` and
+  `Market Info` shows.
+- **Proof.** Screenshots `01-vault-page.png`, `02-vault-chart-1m.png`, `03-vault-to-market.png`.
+
+## Gotchas
+
+- Signed-out, the Supply card still renders; deposit is proven in `vault-deposit`.
+- The chart's x axis needs a moment after the click; the step waits for the labels to change, not
+  for a fixed time.
+- Deposits and APY history come from Core REST; when it rate-limits, the charts render empty and
+  the range step fails.

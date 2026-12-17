@@ -1,0 +1,38 @@
+# Earn vault list
+
+The Earn page is the landing page: a table of the configured vaults with their asset, chain,
+deposits, curator, exposure and APY, plus filters and a link from each row to its vault page.
+
+## Sub-features
+
+- `earn-landing` opens `/`, which redirects to `/earn` and shows the vault table and Total supplied.
+- `earn-filter-chain` filters the table to one chain from `All Chains`.
+- `earn-open-vault` opens a vault page from its row.
+
+## How to get to it (user POV)
+
+- Open the site root; it redirects to `/earn`.
+- Choose `Earn` or the logo in the header from any page.
+
+## Driving it with verify-blueprint
+
+Preconditions:
+
+- `doctor` passes.
+
+- **Landing.** Open `/`. The URL becomes `/earn`, the `Earn` heading shows, the table lists at
+  least two vault links and `Total supplied` shows a dollar amount.
+- **Chain filter.** Choose `All Chains`, then the `Base` option, then press Escape. The URL gains
+  `chains=Base`, the table shrinks, and every row subtitle ends in `• Base`.
+- **Open a vault.** Choose the `Spark USDC Vault` row. The URL is
+  `/earn/8453/0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A` and the heading reads `Spark USDC Vault`.
+- **Proof.** `node .cursor/skills/verify-blueprint/scripts/verify-blueprint.mjs drive-all --features earn-vault-list`
+  saves `01-earn-list.png`, `02-earn-filtered-base.png` and `03-vault-opened.png`.
+
+## Gotchas
+
+- `/earn` is prerendered at build time and revalidated every minute, so its numbers can lag the API
+  by a minute.
+- The filter applies on selection; `Apply` and `Reset` exist for the mobile drawer.
+- If the config drops the Base Spark USDC vault, the open-vault step fails; update the journey and
+  this file together.
