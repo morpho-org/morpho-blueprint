@@ -30,6 +30,28 @@ export async function promiseWithRetry<T>(
 }
 
 export type RetryOptions = Partial<Options> | "disabled";
+
+class HttpStatusError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Carries no URL: `status` is the upstream HTTP status, `timedOut` the request timeout firing. */
+export class FetchFailedError extends Error {
+  readonly status: number | undefined;
+  readonly timedOut: boolean;
+
+  constructor(cause: unknown) {
+    super("Fetch failed");
+    this.status = cause instanceof HttpStatusError ? cause.status : undefined;
+    this.timedOut = cause instanceof Error && cause.name === "TimeoutError";
+  }
+}
+
 export interface FetchJsonResponseOptions {
   requestOptions?: RequestInit;
   retryOptionOverrides?: RetryOptions;
@@ -52,7 +74,7 @@ export async function fetchJsonResponse<T>(url: string | URL, options?: FetchJso
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText} - ${url}`);
+      throw new HttpStatusError(response.status, `HTTP ${response.status}: ${response.statusText} - ${url}`);
     }
 
     // The native parse error quotes the start of the body. An upstream can echo the request path
@@ -83,6 +105,6 @@ export async function fetchJsonResponse<T>(url: string | URL, options?: FetchJso
         error: redactSecrets(`${e}`),
       });
     }
-    throw new Error("Fetch failed");
+    throw new FetchFailedError(e);
   }
 }
