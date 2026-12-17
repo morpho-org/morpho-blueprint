@@ -1,0 +1,789 @@
+// Journeys for every feature-map entry in ../features/. Each journey drives the app the way a user
+// does and records each action with the state it produced. A journey fails on its first unmet
+// expectation, on an uncaught page error, on the app's error boundary or on a same-origin 5xx.
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPTS = path.dirname(fileURLToPath(import.meta.url));
+const STEP_TIMEOUT = 60_000;
+const SPARK_USDC_BASE = {
+  chainId: 8453,
+  address: "0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A",
+  name: "Spark USDC Vault",
+};
+const STEAKHOUSE_USDC = { chainId: 1, address: "0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB", name: "Steakhouse USDC" };
+const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const CHAIN_IDS = [1, 8453, 137, 130, 747474, 42161, 480, 999];
+const WALLET_NAME = "Verify Watch Wallet";
+// Served only on Vercel; a local server answers 404 for them.
+const VERCEL_ONLY = [/\/_vercel\/insights\//, /\/_vercel\/speed-insights\//];
+
+const flat = (text) => text.replace(/\s+/g, " ").trim();
+// NumberFlow exposes each digit separately, so "$1.2M" reads "$ 1 . 2 M".
+const digits = (text) => text.replace(/(?<=[\d$.,]) (?=[\d.,%KMB])/g, "");
+function parseAmount(text) {
+  const match = /([\d.,]+)\s*([KMB])?/.exec(digits(text));
+  if (!match) return null;
+  const scale = { K: 1e3, M: 1e6, B: 1e9 }[match[2]] ?? 1;
+  return Number(match[1].replace(/,/g, "")) * scale;
+}
+
+async function waitForText(locator, pattern, timeout = STEP_TIMEOUT) {
+  const deadline = Date.now() + timeout;
+  let last = "";
+  while (Date.now() < deadline) {
+    // NumberFlow draws digits inside a shadow root that innerText skips; the ARIA snapshot has them.
+    const text = await locator.innerText({ timeout: 5_000 }).catch(() => "");
+    const aria = await locator.ariaSnapshot({ timeout: 5_000 }).catch(() => "");
+    last = digits(flat(`${text} ${aria.replace(/"/g, " ")}`));
+    if (pattern.test(last)) return last;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`expected ${pattern} in "${last.slice(0, 200)}"`);
+}
+
+function expect(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const short = (address) => `${address.slice(0, 4)}...${address.slice(-4)}`;
+
+async function rpc(baseUrl, chainId, method, params) {
+  const response = await fetch(`${baseUrl}/api/rpc/${chainId}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: baseUrl },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  return (await response.json()).result;
+}
+
+// A public externally owned account that holds Base USDC, Base ETH and a Spark USDC position, read
+// from Core REST and the app's own RPC proxy. Never a key: the wallet is watch-only.
+async function resolveWatchAddress(baseUrl, requested, api) {
+  const describe = async (address) => {
+    const code = await rpc(baseUrl, 8453, "eth_getCode", [address, "latest"]);
+    const data = `0x70a08231${address.slice(2).toLowerCase().padStart(64, "0")}`;
+    const usdc = BigInt((await rpc(baseUrl, 8453, "eth_call", [{ to: BASE_USDC, data }, "latest"])) ?? "0x0");
+    const eth = BigInt((await rpc(baseUrl, 8453, "eth_getBalance", [address, "latest"])) ?? "0x0");
+    return { address, isContract: code !== "0x", baseUsdc: Number(usdc) / 1e6, baseEth: Number(eth) / 1e18 };
+  };
+  if (requested) return { ...(await describe(requested)), source: "--watch-address" };
+  const response = await fetch(
+    `${api.base}/v0/vaults-v1/${SPARK_USDC_BASE.chainId}:${SPARK_USDC_BASE.address}/positions?limit=60`,
+    {
+      headers: api.key ? { "x-api-key": api.key } : {},
+    },
+  );
+  if (!response.ok) throw new Error(`Core REST positions answered ${response.status}`);
+  for (const position of (await response.json()).data ?? []) {
+    const candidate = await describe(position.user_address);
+    if (!candidate.isContract && candidate.baseUsdc >= 1_000 && candidate.baseEth >= 0.001) {
+      return {
+        ...candidate,
+        sparkAssets: Number(position.assets) / 1e6,
+        source: "first Spark USDC depositor on Core REST that qualifies",
+      };
+    }
+  }
+  throw new Error("no depositor of the Spark USDC vault holds >= 1,000 USDC and >= 0.001 ETH on Base");
+}
+
+// ---------- journeys ----------
+
+async function earnVaultList(t) {
+  const { page } = t;
+  const rows = page.locator('main article a[href^="/earn/"]');
+  let total = 0;
+  await t.step("Open the app root", "/ redirects to /earn and shows the vault table", async () => {
+    await page.goto(`${t.baseUrl}/`);
+    await page.waitForURL("**/earn");
+    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+    await rows.first().waitFor();
+    total = await rows.count();
+    expect(total >= 2, `expected at least 2 vault rows, saw ${total}`);
+    const supplied = await waitForText(page.getByRole("button", { name: /^Total supplied/ }), /\$\d/);
+    return `${total} vault rows, ${supplied}`;
+  });
+  await t.shot("earn-list");
+  await t.step("Filter by chain", "choose Base in All Chains; only Base vaults remain", async () => {
+    await page.getByRole("button", { name: "All Chains" }).click();
+    await page.getByRole("option", { name: /^Base/ }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForURL(/chains=Base/);
+    let subtitles = [];
+    for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await page.waitForTimeout(250)) {
+      subtitles = (await rows.locator("p").allInnerTexts()).map(flat);
+      if (subtitles.length > 0 && subtitles.every((s) => /• Base$/.test(s))) break;
+    }
+    const offChain = subtitles.filter((s) => !/• Base$/.test(s));
+    expect(
+      subtitles.length > 0 && offChain.length === 0,
+      `rows from other chains: ${offChain.join(", ") || "none listed"}`,
+    );
+    return `${subtitles.length} rows shown (of ${total} before), all "• Base"`;
+  });
+  await t.shot("earn-filtered-base");
+  await t.step("Open a vault from the list", "click Spark USDC Vault; its page opens", async () => {
+    await rows.filter({ hasText: SPARK_USDC_BASE.name }).first().click();
+    await page.waitForURL(`**/earn/${SPARK_USDC_BASE.chainId}/${SPARK_USDC_BASE.address}`);
+    await page.getByRole("heading", { level: 1, name: SPARK_USDC_BASE.name }).waitFor();
+    return page.url().replace(t.baseUrl, "");
+  });
+  await t.shot("vault-opened");
+}
+
+async function vaultPage(t) {
+  const { page } = t;
+  const main = page.locator("main");
+  await t.step("Open a vault page", "/earn/1/<Steakhouse USDC> shows its header and key metrics", async () => {
+    await page.goto(`${t.baseUrl}/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
+    await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
+    await waitForText(main, /Chain: Ethereum/);
+    const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
+    const apy = await waitForText(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), /\d%/);
+    return `${deposits}; ${apy}`;
+  });
+  await t.step(
+    "Read the charts and allocation",
+    "Deposits and APY charts render; the exposure table lists markets",
+    async () => {
+      await page.getByRole("heading", { name: "Deposits" }).waitFor();
+      await page.getByRole("heading", { name: "APY", exact: true }).waitFor();
+      const charts = await page.getByRole("application").count();
+      expect(charts >= 2, `expected 2 charts, saw ${charts}`);
+      const markets = main.locator('a[href^="/borrow/1/"]');
+      await markets.first().waitFor();
+      return `${charts} charts, ${await markets.count()} allocated markets`;
+    },
+  );
+  await t.shot("vault-page");
+  await t.step("Change the chart range", "choose 1M on the Deposits chart; its x axis redraws", async () => {
+    const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Deposits" }) });
+    const chart = card.getByRole("application");
+    // The chart is an SVG, which has no innerText.
+    const axis = async () => flat(await chart.evaluate((node) => node.textContent ?? ""));
+    const before = await axis();
+    await card.getByRole("button", { name: "1M", exact: true }).click();
+    let after = before;
+    for (const deadline = Date.now() + STEP_TIMEOUT; after === before && Date.now() < deadline; ) {
+      await page.waitForTimeout(250);
+      after = await axis();
+    }
+    expect(after !== before, `the x axis did not change from "${before}"`);
+    return `x axis "${before.slice(0, 50)}" -> "${after.slice(0, 50)}"`;
+  });
+  await t.shot("vault-chart-1m");
+  await t.step("Follow an allocated market", "click the first exposure row; its market page opens", async () => {
+    await main.locator('a[href^="/borrow/1/"]').first().click();
+    await page.waitForURL(/\/borrow\/1\/0x[0-9a-f]{64}$/);
+    await page.getByText("Market Info").waitFor();
+    return page.url().replace(t.baseUrl, "");
+  });
+  await t.shot("vault-to-market");
+}
+
+async function connectWatchWallet(t) {
+  const { page } = t;
+  await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Connect Wallet").waitFor();
+  await dialog.getByRole("button", { name: new RegExp(WALLET_NAME) }).click();
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: short(t.watch.address) })
+    .waitFor();
+}
+
+async function walletConnect(t) {
+  const { page } = t;
+  await t.step("Open the wallet list", "Connect opens ConnectKit with the injected wallet listed", async () => {
+    await page.goto(`${t.baseUrl}/earn`);
+    await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText("Connect Wallet").waitFor();
+    await dialog.getByRole("button", { name: new RegExp(WALLET_NAME) }).waitFor();
+    return flat(await dialog.innerText()).slice(0, 160);
+  });
+  await t.shot("connect-modal");
+  await t.step("Connect the injected wallet", "choose the watch wallet; the header shows its address", async () => {
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: new RegExp(WALLET_NAME) })
+      .click();
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: short(t.watch.address) })
+      .waitFor();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    return `header shows ${short(t.watch.address)}`;
+  });
+  await t.step(
+    "See the connected positions",
+    "Your deposits shows a non-zero total and My positions lists the Spark USDC vault with its deposit",
+    async () => {
+      const deposits = await waitForText(
+        page.getByRole("button", { name: /^Your deposits/ }),
+        /\$(?:0\.\d*[1-9]|[1-9])/,
+      );
+      await page.getByRole("tab", { name: "My positions" }).click();
+      const row = page.locator('main article a[href^="/earn/"]').filter({ hasText: SPARK_USDC_BASE.name }).first();
+      const rowText = await waitForText(row, /\$\d[\s\S]*\$\d/);
+      return `${deposits}; My positions lists ${SPARK_USDC_BASE.name}: ${rowText.slice(0, 120)}`;
+    },
+  );
+  await t.shot("connected-positions");
+  await t.step("Disconnect", "the account modal's Disconnect returns the header to Connect", async () => {
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: short(t.watch.address) })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Disconnect/ })
+      .click();
+    await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).waitFor();
+    return "header shows Connect";
+  });
+  await t.step(
+    "Open the WalletConnect QR",
+    "Connect, then Other Wallets shows Scan with Phone and a QR code",
+    async () => {
+      await page.keyboard.press("Escape");
+      await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Other Wallets" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Scan with Phone").waitFor();
+      await dialog.getByRole("button", { name: "Copy to Clipboard" }).waitFor();
+      await page.waitForFunction(() => {
+        const d = document.querySelector('[role="dialog"]');
+        return d && d.querySelectorAll("svg rect, svg path, svg circle").length > 100;
+      });
+      return "QR code drawn";
+    },
+  );
+  await t.shot("walletconnect-qr");
+  await t.step(
+    "Copy the pairing URI",
+    "Copy to Clipboard yields a WalletConnect v2 pairing URI on the irn relay",
+    async () => {
+      await page.getByRole("dialog").getByRole("button", { name: "Copy to Clipboard" }).click();
+      const uri = await page.evaluate(() => navigator.clipboard.readText());
+      expect(/^wc:[0-9a-f]{64}@2\?/.test(uri), `clipboard is not a WalletConnect v2 URI: ${uri.slice(0, 12)}`);
+      expect(/relay-protocol=irn/.test(uri), "pairing URI has no irn relay");
+      return `wc:${uri.slice(3, 11)}…@2?relay-protocol=irn (key redacted)`;
+    },
+  );
+}
+
+async function openSparkConnected(t) {
+  const { page } = t;
+  await page.goto(`${t.baseUrl}/earn/${SPARK_USDC_BASE.chainId}/${SPARK_USDC_BASE.address}`);
+  await page.getByRole("heading", { level: 1, name: SPARK_USDC_BASE.name }).waitFor();
+  await connectWatchWallet(t);
+}
+
+async function reviewWithoutSigning(t, panel, { verb, amount }) {
+  const { page } = t;
+  await t.step(
+    "Review and simulate",
+    "Review runs the simulation and opens the Review dialog without signing",
+    async () => {
+      await panel.getByRole("button", { name: "Review" }).click();
+      const dialog = page.getByRole("dialog", { name: "Review" });
+      await dialog.waitFor().catch(async (error) => {
+        const message = flat(await panel.innerText()).match(/Review (.+)$/)?.[1];
+        throw new Error(message ? `simulation failed in the UI: "${message}"` : error.message);
+      });
+      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${amount}\\.00`));
+      await dialog.getByRole("button", { name: verb, exact: true }).waitFor();
+      return text.slice(0, 160);
+    },
+  );
+  await t.shot(`${verb.toLowerCase()}-review`);
+  await t.step("Leave without signing", "close the dialog; no signing request reached the wallet", async () => {
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    const blocked = await t.signingAttempts();
+    expect(blocked.length === 0, `signing requested: ${blocked.join(", ")}`);
+    return `dialog closed, ${(await t.walletLog()).length} wallet requests, 0 signing requests`;
+  });
+}
+
+async function vaultDeposit(t) {
+  const { page } = t;
+  const panel = page.getByRole("tabpanel", { name: "Supply" });
+  await t.step("Connect on the vault page", "open Spark USDC on Base and connect the watch wallet", async () => {
+    await openSparkConnected(t);
+    const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
+    const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
+    expect(available >= 100, `precondition: the watch wallet must hold >= 100 USDC on Base, holds ${available}`);
+    return `Supply form shows Available: ${available}`;
+  });
+  await t.step("Enter an amount", "type 100; the form previews the position change and enables Review", async () => {
+    await panel.getByRole("textbox", { name: "Supply USDC" }).fill("100");
+    await panel.getByRole("button", { name: "Review" }).waitFor();
+    return await waitForText(panel, /Supplied [\d.,]+[KMB]? [\d.,]+[KMB]?/);
+  });
+  await t.shot("supply-form");
+  await reviewWithoutSigning(t, panel, { verb: "Supply", amount: 100 });
+}
+
+async function vaultWithdraw(t) {
+  const { page } = t;
+  const panel = page.getByRole("tabpanel", { name: "Withdraw" });
+  await t.step(
+    "Open the Withdraw tab",
+    "with a supply position the tab is enabled and shows the withdrawable amount",
+    async () => {
+      await openSparkConnected(t);
+      const tab = page.getByRole("tab", { name: "Withdraw" });
+      await page
+        .waitForFunction(() => {
+          const el = [...document.querySelectorAll('[role="tab"]')].find((e) => e.textContent === "Withdraw");
+          return el && !el.hasAttribute("disabled");
+        })
+        .catch(() => {
+          throw new Error("precondition: Withdraw stayed disabled, so the watch wallet has no Spark USDC position");
+        });
+      await tab.click();
+      const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
+      const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
+      expect(available >= 50, `precondition: the position must be >= 50 USDC, is ${available}`);
+      return `Withdraw form shows Available: ${available}`;
+    },
+  );
+  await t.step("Enter an amount", "type 50; the form previews the lower position and enables Review", async () => {
+    await panel.getByRole("textbox", { name: "Withdraw USDC" }).fill("50");
+    await panel.getByRole("button", { name: "Review" }).waitFor();
+    return await waitForText(panel, /Supplied [\d.,]+[KMB]? [\d.,]+[KMB]?/);
+  });
+  await t.shot("withdraw-form");
+  await reviewWithoutSigning(t, panel, { verb: "Withdraw", amount: 50 });
+}
+
+async function borrowMarkets(t) {
+  const { page } = t;
+  const rows = page.locator('main article a[href^="/borrow/"]');
+  let total = 0;
+  await t.step("Open Borrow from the header", "the Borrow nav link shows the market table", async () => {
+    await page.goto(`${t.baseUrl}/earn`);
+    await page.getByRole("banner").getByRole("link", { name: "Borrow" }).click();
+    await page.waitForURL("**/borrow");
+    await page.getByRole("heading", { level: 1, name: "Borrow" }).waitFor();
+    await rows.first().waitFor();
+    total = await rows.count();
+    const borrowed = await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), /\$\d/);
+    return `${total} market rows, ${borrowed}`;
+  });
+  await t.shot("borrow-list");
+  await t.step("Filter by chain", "choose Base in All Chains; only Base markets remain", async () => {
+    await page.getByRole("button", { name: "All Chains" }).click();
+    await page.getByRole("option", { name: /^Base/ }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForURL(/chains=Base/);
+    let hrefs = [];
+    for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await page.waitForTimeout(250)) {
+      hrefs = await rows.evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+      if (hrefs.length > 0 && hrefs.every((href) => href.startsWith("/borrow/8453/"))) break;
+    }
+    const offChain = hrefs.filter((href) => !href.startsWith("/borrow/8453/"));
+    expect(
+      hrefs.length > 0 && offChain.length === 0,
+      `rows from other chains: ${offChain.slice(0, 3).join(", ") || "none listed"}`,
+    );
+    return `${hrefs.length} rows shown (page of ${total} before), all /borrow/8453/`;
+  });
+  await t.shot("borrow-filtered-base");
+}
+
+async function marketPage(t) {
+  const { page } = t;
+  await t.step("Open a market from Borrow", "click the first market row; its page opens", async () => {
+    await page.goto(`${t.baseUrl}/borrow`);
+    const row = page.locator('main article a[href^="/borrow/"]').first();
+    await row.waitFor();
+    await row.click();
+    await page.waitForURL(/\/borrow\/\d+\/0x[0-9a-f]{64}$/);
+    return page.url().replace(t.baseUrl, "");
+  });
+  await t.step("Read the market", "key metrics, rate model, market info and vault allocation render", async () => {
+    await waitForText(page.getByRole("button", { name: /^Total Supply/ }).first(), /\$\d/);
+    await waitForText(page.getByRole("button", { name: /^Net Rate \(1d\)/ }).first(), /\d%/);
+    await page.getByText("Interest Rate Model").first().waitFor();
+    const lltv = await waitForText(page.getByRole("button", { name: /^LLTV/ }), /LLTV \d/);
+    await page.getByText("Vault Allocation").waitFor();
+    return lltv;
+  });
+  await t.step("See the borrow form", "the Borrow action card offers collateral and borrow inputs", async () => {
+    const panel = page.getByRole("tabpanel", { name: "Borrow" });
+    await panel.waitFor();
+    const inputs = await panel.getByRole("textbox").count();
+    expect(inputs >= 2, `expected collateral and borrow inputs, saw ${inputs}`);
+    return flat(await panel.innerText()).slice(0, 160);
+  });
+  await t.shot("market-page");
+}
+
+async function legalPages(t) {
+  const { page } = t;
+  for (const [link, heading, url] of [
+    ["Terms", "Terms of Use", "/terms"],
+    ["Privacy", "Privacy Policy", "/privacy"],
+  ]) {
+    await t.step(`Open ${link} from the footer`, `${url} shows ${heading}`, async () => {
+      await page.goto(`${t.baseUrl}/earn`);
+      await page.getByRole("contentinfo").getByRole("link", { name: link }).click();
+      await page.waitForURL(`**${url}`);
+      await page.getByRole("heading", { level: 1, name: heading }).waitFor();
+      return flat(await page.locator("main").innerText()).slice(0, 120);
+    });
+    await t.shot(url.slice(1));
+  }
+}
+
+async function themeToggle(t) {
+  const { page } = t;
+  const theme = () => page.evaluate(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
+  await t.step("Toggle the theme", "the footer toggle flips the page between light and dark", async () => {
+    await page.goto(`${t.baseUrl}/earn`);
+    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+    const first = await theme();
+    await page.getByRole("contentinfo").getByRole("button").last().click();
+    await page.waitForFunction(
+      (was) => (document.documentElement.classList.contains("dark") ? "dark" : "light") !== was,
+      first,
+    );
+    return `${first} -> ${await theme()}`;
+  });
+  await t.shot("theme-toggled");
+  await t.step("Reload", "the chosen theme persists across a reload", async () => {
+    const chosen = await theme();
+    await page.reload();
+    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+    const after = await theme();
+    expect(after === chosen, `theme reset to ${after}`);
+    return `still ${after}`;
+  });
+}
+
+async function notFound(t) {
+  const { page } = t;
+  await t.step("Open an unknown path", "a 404 page explains and offers Return Home", async () => {
+    const response = await page.goto(`${t.baseUrl}/this-page-does-not-exist`);
+    expect(response.status() === 404, `status ${response.status()}`);
+    await page.getByRole("heading", { level: 1, name: "Page not found" }).waitFor();
+    return "HTTP 404, Page not found";
+  });
+  await t.shot("not-found");
+  await t.step("Return Home", "the button lands on /earn", async () => {
+    await page.getByRole("link", { name: "Return Home" }).click();
+    await page.waitForURL("**/earn");
+    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+    return "/earn";
+  });
+}
+
+async function apiRoutes(t) {
+  const { page } = t;
+  const results = [];
+  const call = async (name, method, route, { body, headers = {}, expectStatus, check }) => {
+    await t.step(name, `${method} ${route.replace(t.watch.address, "<watch>")} answers ${expectStatus}`, async () => {
+      const response = await page.request.fetch(`${t.baseUrl}${route}`, {
+        method,
+        headers,
+        data: body === undefined ? undefined : JSON.stringify(body),
+        failOnStatusCode: false,
+      });
+      const text = await response.text();
+      results.push({ method, route, status: response.status(), body: text.slice(0, 140) });
+      expect(response.status() === expectStatus, `status ${response.status()}: ${text.slice(0, 160)}`);
+      const detail = check ? check(text) : null;
+      return `${response.status()} ${detail ?? text.slice(0, 100)}`;
+    });
+  };
+  const json = { "content-type": "application/json" };
+  const origin = { ...json, origin: t.baseUrl };
+  const account = `/api/account/${t.watch.address}`;
+  await call("RPC proxy read", "POST", "/api/rpc/8453", {
+    headers: origin,
+    body: { jsonrpc: "2.0", id: 1, method: "eth_chainId" },
+    expectStatus: 200,
+    check: (text) => {
+      expect(JSON.parse(text).result === "0x2105", "eth_chainId is not Base");
+      return "eth_chainId = 0x2105";
+    },
+  });
+  await call("RPC proxy refuses broadcasting", "POST", "/api/rpc/8453", {
+    headers: origin,
+    body: { jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: ["0x00"] },
+    expectStatus: 404,
+  });
+  await call("RPC proxy needs an Origin", "POST", "/api/rpc/8453", {
+    headers: json,
+    body: { jsonrpc: "2.0", id: 1, method: "eth_chainId" },
+    expectStatus: 401,
+  });
+  await call("RPC proxy rejects unknown chains", "POST", "/api/rpc/5", {
+    headers: origin,
+    body: { jsonrpc: "2.0", id: 1, method: "eth_chainId" },
+    expectStatus: 400,
+  });
+  await call("Vault positions", "GET", `${account}/vault-positions`, {
+    expectStatus: 200,
+    check: (text) => {
+      const positions = Object.values(JSON.parse(text)["8453"] ?? {});
+      expect(
+        positions.some((p) => BigInt(p?.assets?.raw ?? 0) > 0n),
+        "no Base vault position for the watch address",
+      );
+      return "a Base vault position with assets > 0";
+    },
+  });
+  await call("Market positions", "GET", `${account}/market-positions`, {
+    expectStatus: 200,
+    check: (text) => `chains ${Object.keys(JSON.parse(text)).join(",")}`,
+  });
+  await call("Rewards", "GET", `${account}/rewards`, {
+    expectStatus: 200,
+    check: (text) => `chains ${Object.keys(JSON.parse(text)).join(",")}`,
+  });
+  await call("OFAC screening", "GET", `${account}/is-ofac-sanctioned`, {
+    expectStatus: 200,
+    check: (text) => {
+      expect(text.trim() === "false", `expected false, got ${text}`);
+      return "false";
+    },
+  });
+  await call("Invalid address", "GET", "/api/account/zzz/rewards", { expectStatus: 400 });
+  await call("Country", "GET", "/api/country", {
+    headers: { "x-vercel-ip-country": t.country },
+    expectStatus: 200,
+    check: (text) => {
+      expect(JSON.parse(text) === t.country, `got ${text}`);
+      return text;
+    },
+  });
+  await call("CSP report", "POST", "/api/csp-report", {
+    headers: json,
+    body: {
+      "csp-report": {
+        "document-uri": `${t.baseUrl}/earn`,
+        "violated-directive": "img-src",
+        "blocked-uri": "https://example.invalid/x.png",
+      },
+    },
+    expectStatus: 200,
+  });
+  await call("robots.txt", "GET", "/robots.txt", {
+    expectStatus: 200,
+    check: (text) => {
+      expect(/Disallow: \/api\//.test(text), "no Disallow: /api/");
+      return "Disallow: /api/";
+    },
+  });
+  await call("sitemap.xml", "GET", "/sitemap.xml", {
+    expectStatus: 200,
+    check: (text) => {
+      expect(/<urlset/.test(text) && /\/earn</.test(text), "no /earn entry");
+      return "urlset with /earn";
+    },
+  });
+  await call("Web manifest", "GET", "/manifest.webmanifest", {
+    expectStatus: 200,
+    check: (text) => JSON.parse(text).name,
+  });
+  const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const rowsHtml = results
+    .map(
+      (r) =>
+        `<tr><td>${r.method}</td><td>${escapeHtml(r.route.replace(t.watch.address, "<watch>"))}</td><td>${r.status}</td><td><code>${escapeHtml(r.body)}</code></td></tr>`,
+    )
+    .join("");
+  await page.setContent(
+    `<html><body style="font:13px system-ui;padding:16px"><h1>api-routes against ${t.baseUrl}</h1><table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>method</th><th>route</th><th>status</th><th>body (first 140 characters)</th></tr>${rowsHtml}</table></body></html>`,
+  );
+  await t.shot("api-results");
+}
+
+export const JOURNEYS = {
+  "earn-vault-list": { run: earnVaultList },
+  "vault-page": { run: vaultPage },
+  "wallet-connect": { run: walletConnect, wallet: true },
+  "vault-deposit": { run: vaultDeposit, wallet: true },
+  "vault-withdraw": { run: vaultWithdraw, wallet: true },
+  "borrow-markets": { run: borrowMarkets },
+  "market-page": { run: marketPage },
+  "legal-pages": { run: legalPages },
+  "theme-toggle": { run: themeToggle },
+  "not-found": { run: notFound },
+  "api-routes": { run: apiRoutes, watch: true },
+};
+
+// ---------- runner ----------
+
+export async function runJourneys({ chromium, baseUrl, outDir, ids, report, watchAddress, country, api, onProgress }) {
+  const needsWatch = ids.some((id) => JOURNEYS[id]?.wallet || JOURNEYS[id]?.watch);
+  let watch = null;
+  let watchError = null;
+  if (needsWatch) {
+    try {
+      watch = await resolveWatchAddress(baseUrl, watchAddress, api);
+      report.watchWallet = watch;
+    } catch (error) {
+      watchError = String(error.message ?? error);
+      report.watchWallet = { error: watchError };
+    }
+  }
+  const browser = await chromium.launch();
+  const origin = new URL(baseUrl).origin;
+  try {
+    for (const id of ids) {
+      const journey = JOURNEYS[id];
+      const feature = {
+        id,
+        status: "pass",
+        reason: null,
+        startedAt: new Date().toISOString(),
+        durationMs: 0,
+        steps: [],
+        screenshots: [],
+        pageErrors: [],
+        serverErrors: [],
+        consoleErrors: [],
+        thirdPartyFailures: [],
+        ignored: [],
+        walletRequests: [],
+      };
+      report.features.push(feature);
+      const started = Date.now();
+      mkdirSync(path.join(outDir, id), { recursive: true });
+      if (!journey) {
+        Object.assign(feature, { status: "fail", reason: "no journey for this feature-map entry" });
+        continue;
+      }
+      if ((journey.wallet || journey.watch) && !watch) {
+        Object.assign(feature, { status: "fail", reason: `precondition: no watch address (${watchError})` });
+        continue;
+      }
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+      // Vercel's edge adds the visitor's country to each request it forwards; a local server gets
+      // none, so same-origin requests carry it here as they do in production.
+      await context.route(
+        (url) => url.origin === origin,
+        (route) => {
+          const url = route.request().url();
+          if (VERCEL_ONLY.some((pattern) => pattern.test(url))) {
+            feature.ignored.push({ url: url.replace(origin, ""), why: "served only on Vercel" });
+            return route.fulfill({ status: 204, body: "" });
+          }
+          return route.continue({ headers: { ...route.request().headers(), "x-vercel-ip-country": country } });
+        },
+      );
+      if (journey.wallet) {
+        const config = {
+          address: watch.address,
+          chainId: SPARK_USDC_BASE.chainId,
+          chainIds: CHAIN_IDS,
+          name: WALLET_NAME,
+        };
+        await context.addInitScript(`window.__VERIFY_WALLET_CONFIG__ = ${JSON.stringify(config)};`);
+        await context.addInitScript({ path: path.join(SCRIPTS, "watch-wallet.js") });
+      }
+      const page = await context.newPage();
+      page.setDefaultTimeout(STEP_TIMEOUT);
+      page.setDefaultNavigationTimeout(STEP_TIMEOUT);
+      page.on("pageerror", (error) => feature.pageErrors.push(error.message.slice(0, 500)));
+      page.on("console", (message) => {
+        if (message.type() === "error") feature.consoleErrors.push(message.text().slice(0, 300));
+      });
+      page.on("response", (response) => {
+        const url = response.url();
+        if (url.startsWith(origin) && response.status() >= 500) {
+          feature.serverErrors.push({ url: url.replace(origin, ""), status: response.status() });
+        } else if (!url.startsWith(origin) && response.status() >= 400) {
+          feature.thirdPartyFailures.push({ url: url.split("?")[0], status: response.status() });
+        }
+      });
+      const walletLog = async () => (await page.evaluate(() => window.__verifyWalletLog ?? []).catch(() => [])) ?? [];
+      let shotIndex = 0;
+      const t = {
+        page,
+        baseUrl,
+        country,
+        watch,
+        async step(action, expectation, fn) {
+          const step = { action, expect: expectation, ok: false, detail: null, ms: 0 };
+          feature.steps.push(step);
+          const t0 = Date.now();
+          try {
+            step.detail = (await fn()) ?? null;
+            step.ok = true;
+          } catch (error) {
+            step.detail = String(error.message ?? error)
+              .split("\n")[0]
+              .slice(0, 400);
+            throw new Error(`${action}: ${step.detail}`);
+          } finally {
+            step.ms = Date.now() - t0;
+          }
+        },
+        async shot(name) {
+          const file = path.join(id, `${String(++shotIndex).padStart(2, "0")}-${name}.png`);
+          await page.waitForTimeout(500);
+          await page.screenshot({ path: path.join(outDir, file) });
+          feature.screenshots.push(file);
+        },
+        walletLog,
+        async signingAttempts() {
+          return (await walletLog()).filter((entry) => entry.blocked).map((entry) => entry.method);
+        },
+      };
+      try {
+        await journey.run(t);
+      } catch (error) {
+        feature.status = "fail";
+        feature.reason = String(error.message ?? error)
+          .split("\n")[0]
+          .slice(0, 500);
+        const boundary = await page
+          .getByRole("heading", { name: "Oops! Something went wrong." })
+          .count()
+          .catch(() => 0);
+        if (boundary) feature.reason += " (the app error boundary rendered)";
+        const file = path.join(id, "failure.png");
+        await page.screenshot({ path: path.join(outDir, file) }).catch(() => {});
+        feature.screenshots.push(file);
+      }
+      if (journey.wallet) {
+        feature.walletRequests = await walletLog();
+        const blocked = feature.walletRequests.filter((entry) => entry.blocked);
+        if (blocked.length && feature.status === "pass") {
+          Object.assign(feature, {
+            status: "fail",
+            reason: `the journey requested signing: ${blocked.map((e) => e.method).join(", ")}`,
+          });
+        }
+      }
+      const errorBoundary = await page
+        .getByRole("heading", { name: "Oops! Something went wrong." })
+        .count()
+        .catch(() => 0);
+      if (feature.status === "pass" && errorBoundary)
+        Object.assign(feature, { status: "fail", reason: "the app error boundary rendered" });
+      if (feature.status === "pass" && feature.pageErrors.length) {
+        Object.assign(feature, { status: "fail", reason: `uncaught page error: ${feature.pageErrors[0]}` });
+      }
+      if (feature.status === "pass" && feature.serverErrors.length) {
+        const first = feature.serverErrors[0];
+        Object.assign(feature, { status: "fail", reason: `server error: ${first.status} on ${first.url}` });
+      }
+      feature.durationMs = Date.now() - started;
+      await context.close();
+      onProgress?.();
+    }
+  } finally {
+    await browser.close();
+  }
+}

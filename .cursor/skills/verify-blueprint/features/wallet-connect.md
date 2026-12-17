@@ -1,0 +1,49 @@
+# Wallet connect
+
+Connect opens ConnectKit. A user picks an injected browser wallet or scans a WalletConnect QR code
+with a phone wallet. Once connected, the header shows the shortened address and the Earn page shows
+the user's deposits and positions; the account modal disconnects.
+
+## Sub-features
+
+- `connect-modal` opens the wallet list from the header's `Connect`.
+- `connect-injected` connects an EIP-6963 injected wallet and shows its address in the header.
+- `connected-positions` fills `Your deposits` and lists the user's vaults under `My positions`.
+- `disconnect` returns the header to `Connect`.
+- `walletconnect-qr` shows `Scan with Phone` with a QR code and copies a WalletConnect v2 pairing URI.
+
+## How to get to it (user POV)
+
+- Choose `Connect` in the header on any page.
+- Choose `Review` in a Supply or Withdraw form while signed out.
+
+## Driving it with verify-blueprint
+
+Preconditions:
+
+- `doctor` passes and the watch address holds a Spark USDC position on Base.
+- The browser context injects `scripts/watch-wallet.js`, announced as `Verify Watch Wallet`.
+
+- **Wallet list.** On `/earn`, choose `Connect`. A dialog titled `Connect Wallet` lists
+  `Verify Watch Wallet`, MetaMask, Coinbase Wallet and Other Wallets.
+- **Connect.** Choose `Verify Watch Wallet`. The dialog closes and the header button reads the
+  shortened address (`0x17...13aC` style).
+- **Positions.** `Your deposits` shows a non-zero dollar amount. Choose the `My positions` tab;
+  the `Spark USDC Vault` row shows the user's own deposit beside the vault's total.
+- **Disconnect.** Choose the address button, then `Disconnect`. The header shows `Connect`.
+- **QR.** Choose `Connect`, then `Other Wallets`. The dialog reads `Scan with Phone` and draws a QR
+  code. Choose `Copy to Clipboard`; the clipboard holds `wc:<64 hex>@2?...relay-protocol=irn...`.
+- **Proof.** Screenshots `01-connect-modal.png`, `02-connected-positions.png`,
+  `03-walletconnect-qr.png`; the report keeps the wallet request log and a redacted pairing URI.
+
+## Gotchas
+
+- The QR needs `NEXT_PUBLIC_REOWN_PROJECT_ID` and network access to the WalletConnect relay. No
+  phone scans it, so the journey proves the pairing offer, not a completed pairing.
+- The watch wallet stands in for a real extension. It answers accounts, chain and permission
+  requests itself, forwards reads to the app's `/api/rpc`, and rejects signing.
+- `connected-positions` reads Core REST user positions; a 429 or 5xx from Core REST fails it.
+  When positions fail to load, `Your deposits` reads `$0.00` and `My positions` lists every vault
+  with `-` deposits, so the step checks the amounts, not only that the row exists (a run on
+  2026-12-17 passed the old check that way while the endpoint answered 500).
+- ConnectKit warns that `metadata.url` differs from the page URL locally; that warning is expected.
