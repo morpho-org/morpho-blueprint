@@ -28,3 +28,5 @@ Preconditions:
 
 - The template ships placeholder text ("Easily add your terms of use here!"); a deployment replaces
   it in `src/config/components/`.
+- A deployment that leaves `compliance.termsOfUse` or `compliance.privacyPolicy` unset loses that
+  footer link, and the page answers 404. The journey then fails on the missing link.

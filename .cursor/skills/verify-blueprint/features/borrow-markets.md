@@ -29,5 +29,6 @@ Preconditions:
 ## Gotchas
 
 - The table lists only markets the configured vaults allocate to, so it changes when curators
-  reallocate.
+  reallocate. That market list is cached for a day (`getSupportedMarketIds`), so a reallocation can
+  take up to a day to show.
 - `/borrow` is prerendered and revalidated every minute.

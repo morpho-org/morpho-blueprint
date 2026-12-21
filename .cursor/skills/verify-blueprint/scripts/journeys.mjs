@@ -856,6 +856,7 @@ export async function runJourneys({
         screenshots: [],
         pageErrors: [],
         serverErrors: [],
+        rateLimited: [],
         consoleErrors: [],
         thirdPartyFailures: [],
         ignored: [],
@@ -913,6 +914,8 @@ export async function runJourneys({
         const url = response.url();
         if (url.startsWith(origin) && response.status() >= 500) {
           feature.serverErrors.push({ url: url.replace(origin, ""), status: response.status() });
+        } else if (url.startsWith(origin) && response.status() === 429) {
+          feature.rateLimited.push({ url: url.replace(origin, ""), status: 429 });
         } else if (!url.startsWith(origin) && response.status() >= 400) {
           feature.thirdPartyFailures.push({ url: url.split("?")[0], status: response.status() });
         }

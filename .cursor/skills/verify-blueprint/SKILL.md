@@ -124,14 +124,16 @@ Each run writes `~/.cache/verify-blueprint/runs/<label or timestamp>/`:
   balances it had, or the depositors checked when none qualified), and per feature its `status`
   (`pass`, `fail` or `inconclusive`), its `reason` when it did not pass, every step with the
   action, expectation, observed detail and time, screenshots, page errors, same-origin 5xx,
-  console errors, third-party failures, ignored requests and wallet requests. `summary` counts
-  `passed` and `failed` and lists the `inconclusive` feature ids.
+  same-origin 429s (`rateLimited`), console errors, third-party failures, ignored requests and
+  wallet requests. `summary` counts `passed` and `failed` and lists the `inconclusive` and
+  `rateLimited` feature ids.
   When a feature failed, `quotaAfterRun` records one more Core REST probe. If it answers 429,
-  each failed feature with a same-origin 5xx is flagged `quotaLimited` and listed in
-  `summary.quotaLimited`: the `/api/account/*` routes turn a Core REST 429 into a 500, so the
-  failure may be the quota, not the build. Rerun those after the window resets. `/api/rpc` is not
-  Core REST: it answers an upstream failure with 429, 502 or 504, which the client retries. Its 502
-  and 504 still fail a journey; a 429 is not a server error and is not recorded.
+  each failed feature with a same-origin 5xx outside `/api/rpc` is flagged `quotaLimited` and
+  listed in `summary.quotaLimited`: the `/api/account/*` routes turn a Core REST 429 into a 500, so
+  the failure may be the quota, not the build. Rerun those after the window resets. `/api/rpc` is
+  not Core REST, so its 5xx never sets the flag: it answers an upstream RPC failure with 429, 502 or
+  504, which the client retries. Its 502 and 504 fail a journey. A 429 does not: it goes in the
+  feature's `rateLimited` list, so a run that passed on retries still shows the rate limiting.
   api-routes is `inconclusive`, never a pass, when the server log shows its OFAC screen failed
   closed: the app answers `true` without screening when the sanctions oracle read fails, so that
   answer proves nothing about the build.

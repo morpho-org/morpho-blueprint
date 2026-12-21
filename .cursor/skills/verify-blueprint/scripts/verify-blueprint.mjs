@@ -462,7 +462,7 @@ async function driveAll(opts) {
     report.quotaAfterRun = { status: quota.status, detail: quota.detail };
     if (quota.limited) {
       for (const f of report.features) {
-        if (f.status === "fail" && f.serverErrors?.length) {
+        if (f.status === "fail" && f.serverErrors?.some((e) => !e.url.startsWith("/api/rpc/"))) {
           f.quotaLimited = true;
           f.reason = `${f.reason} (maybe the Core REST quota, which ran out during the run: rerun after the window resets)`;
         }
@@ -479,6 +479,7 @@ async function driveAll(opts) {
     failed: failed.length,
     inconclusive: inconclusive.map((f) => f.id),
     quotaLimited: failed.filter((f) => f.quotaLimited).map((f) => f.id),
+    rateLimited: report.features.filter((f) => f.rateLimited?.length).map((f) => f.id),
     mapGaps,
     ok: report.features.length > 0 && withStatus("pass").length === report.features.length && mapGaps === 0,
   };

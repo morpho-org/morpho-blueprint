@@ -33,6 +33,7 @@ Preconditions:
 
 - `/earn` is prerendered at build time and revalidated every minute, so its numbers can lag the API
   by a minute.
-- The filter applies on selection; `Apply` and `Reset` exist for the mobile drawer.
+- The filter applies on selection. `Apply` (which only closes the list) and `Reset` render in the
+  desktop popover and the mobile drawer alike.
 - If the config drops the Base Spark USDC vault, the open-vault step fails; update the journey and
   this file together.
