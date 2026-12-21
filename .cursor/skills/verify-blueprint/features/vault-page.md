@@ -41,5 +41,6 @@ Preconditions:
 - Signed-out, the Supply card still renders; deposit is proven in `vault-deposit`.
 - The chart's x axis needs a moment after the click; the step waits for the labels to change, not
   for a fixed time.
-- Deposits and APY history come from Core REST; when it rate-limits, the charts render empty and
-  the range step fails.
+- Deposits and APY history come from Core REST. A read that still fails after retries (a 429 or
+  5xx) fails the whole vault read, so the page shows the error boundary; history that Core REST does
+  not have hides the chart card, and the chart step fails.
