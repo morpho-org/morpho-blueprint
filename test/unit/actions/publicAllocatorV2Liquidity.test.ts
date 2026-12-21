@@ -1,8 +1,8 @@
 import { type MarketId, MathLib } from "@morpho-org/blue-sdk";
-import { fetchMarket } from "@morpho-org/blue-sdk-viem";
+import { fetchAccrualVaultV2, fetchMarket } from "@morpho-org/blue-sdk-viem";
 import type { AnvilTestClient } from "@morpho-org/test";
 import { createViemTest } from "@morpho-org/test/vitest";
-import { type Address, erc20Abi, parseUnits } from "viem";
+import { type Address, createPublicClient, erc20Abi, http, parseUnits } from "viem";
 import { readContract } from "viem/actions";
 import { mainnet } from "viem/chains";
 import { describe, expect } from "vitest";
@@ -39,7 +39,22 @@ const CASES = {
   },
 };
 
+/**
+ * On a cold Foundry RPC cache, the SDK's one-call read of a vault V2 makes Anvil fetch every slot it
+ * touches, one fork RPC round trip after another: about 250 for mF-ONE's candidate, 35 s at 100 ms,
+ * past the fixture client's 30 s request timeout. Reading the candidates first, with room for that,
+ * fills Anvil's fork cache, so the action's own read is local.
+ */
+async function warmCandidates(client: AnvilTestClient, candidates: Address[]) {
+  const coldClient = createPublicClient({
+    chain: mainnet,
+    transport: http(client.transport.url, { timeout: 90_000, retryCount: 0 }),
+  });
+  await Promise.all(candidates.map((vault) => fetchAccrualVaultV2(vault, coldClient)));
+}
+
 async function borrow(client: AnvilTestClient, c: (typeof CASES)[keyof typeof CASES], amount: bigint) {
+  await warmCandidates(client, c.candidates);
   return marketSupplyCollateralAndBorrowAction({
     publicClient: client,
     marketId: c.marketId,

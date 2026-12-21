@@ -10,8 +10,9 @@ has no journey or a journey has no file.
 - The app is launched by this skill (`verify-blueprint.mjs launch`) from this checkout, on
   `http://127.0.0.1:3210` by default, and `doctor` passes. Never drive an instance this skill did
   not start.
-- `.env.local` holds the Vercel Preview variables (`vercel env pull .env.local --environment=preview`). It is git-ignored;
-  never print, commit or screenshot its values.
+- `.env.local` holds the Vercel Preview variables
+  (`vercel env pull .env.local --environment=preview`). It is git-ignored; never print, commit or
+  screenshot its values.
 - Data is live: Core REST through the internal deployment in `MORPHO_INTERNAL_API_URL` (with the
   Blueprint API routes on, as on Preview and Production), Merkl, and the RPC URLs from `.env.local`.
 - Wallet journeys use a watch-only injected wallet (`scripts/watch-wallet.js`) for a public address
@@ -36,8 +37,8 @@ has no journey or a journey has no file.
 
 - Each step records the user action, the expected end state and what was observed (`detail`).
 - Each feature records screenshots of the resulting states, page errors, same-origin 5xx responses,
-  same-origin 429s (which do not fail it), console errors, third-party 4xx/5xx, ignored requests and, for wallet journeys, every wallet
-  request.
+  same-origin 429s (which do not fail it), console errors, third-party 4xx/5xx, ignored requests
+  and, for wallet journeys, every wallet request.
 - A feature fails on its first unmet step, an uncaught page error, the app's error boundary
   (`Oops! Something went wrong.`) or a same-origin 5xx. A missing precondition is a failure whose
   reason starts with `precondition:`; it is never skipped or reported through another path.
