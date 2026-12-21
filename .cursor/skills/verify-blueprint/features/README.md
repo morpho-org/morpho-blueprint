@@ -36,7 +36,7 @@ has no journey or a journey has no file.
 
 - Each step records the user action, the expected end state and what was observed (`detail`).
 - Each feature records screenshots of the resulting states, page errors, same-origin 5xx responses,
-  console errors, third-party 4xx/5xx, ignored requests and, for wallet journeys, every wallet
+  same-origin 429s (which do not fail it), console errors, third-party 4xx/5xx, ignored requests and, for wallet journeys, every wallet
   request.
 - A feature fails on its first unmet step, an uncaught page error, the app's error boundary
   (`Oops! Something went wrong.`) or a same-origin 5xx. A missing precondition is a failure whose
