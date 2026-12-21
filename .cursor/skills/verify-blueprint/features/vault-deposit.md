@@ -38,7 +38,8 @@ Preconditions:
 
 - Never choose the dialog's `Supply` button: it starts the signing flow. The watch wallet would
   reject it, and the journey would fail.
-- The simulation reads chain state through `/api/rpc/8453` in batches of up to 32 calls. A
-  provider that refuses large batches makes Review fail with `An unknown error occurred`.
+- The simulation reads chain state through `/api/rpc/8453`. The route accepts batches of up to 32
+  calls, but a full run on 2026-12-21 sent at most 4 per request, so doctor's batch of 8 covers
+  it. A provider that refuses those batches makes Review fail with `An unknown error occurred`.
 - If the watch address spends its USDC, the on-chain check makes the journey `inconclusive`; pass a
   different `--watch-address`.

@@ -36,6 +36,8 @@ Preconditions:
 ## Gotchas
 
 - The Withdraw tab latches enabled once a position loads; with no position it stays disabled with a
-  tooltip. The on-chain check has already confirmed a position, so a disabled tab fails the journey.
+  tooltip. The tab reads the position from Core REST (`/api/account/<address>/vault-positions`),
+  not from the chain: the on-chain check has confirmed the position, so a disabled tab means that
+  route failed or Core REST lags the chain. Check the route before blaming the build.
 - The same RPC batch limits as `vault-deposit` apply.
 - Never choose the dialog's `Withdraw` button.

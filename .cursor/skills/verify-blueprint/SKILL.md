@@ -128,8 +128,10 @@ Each run writes `~/.cache/verify-blueprint/runs/<label or timestamp>/`:
   `passed` and `failed` and lists the `inconclusive` feature ids.
   When a feature failed, `quotaAfterRun` records one more Core REST probe. If it answers 429,
   each failed feature with a same-origin 5xx is flagged `quotaLimited` and listed in
-  `summary.quotaLimited`: the API routes turn the upstream 429 into a 500, so the failure may be
-  the quota, not the build. Rerun those after the window resets.
+  `summary.quotaLimited`: the `/api/account/*` routes turn a Core REST 429 into a 500, so the
+  failure may be the quota, not the build. Rerun those after the window resets. `/api/rpc` is not
+  Core REST: it answers an upstream failure with 429, 502 or 504, which the client retries. Its 502
+  and 504 still fail a journey; a 429 is not a server error and is not recorded.
   api-routes is `inconclusive`, never a pass, when the server log shows its OFAC screen failed
   closed: the app answers `true` without screening when the sanctions oracle read fails, so that
   answer proves nothing about the build.
@@ -155,7 +157,7 @@ Proof standards:
 instance state. `--all` stops every instance this checkout launched. It never kills by process name
 and never touches `runs/`, so the evidence survives. It also leaves `.next` and `.env.local` alone.
 
-## Known environment limits (checked 2026-12-17)
+## Known environment limits (checked 2026-12-21)
 
 - The skill needs the Preview env. The Development env has no internal API variables, so the app
   falls back to the keyless public API (5,000 requests per hour per IP). A launch plus one
@@ -164,5 +166,9 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
 - A launched instance keeps polling Core REST. Stop it with `cleanup` as soon as the run ends.
 - RPC: Preview and Development set one Morpho eRPC endpoint per chain as `<CHAIN>_RPC_URL_1` and no
   `_2` fallback; a batch of 8 through `/api/rpc/1` and `/api/rpc/8453` answers 200 on Preview.
+- `/api/rpc/<chainId>` answers 502, never 429 or 504, when that endpoint fails on any chain but
+  mainnet: the app still lists the unset `<CHAIN>_RPC_URL_2` as a fallback, and the request to it
+  fails without a status. Read a Base 502 in a report as "the eRPC endpoint failed", whatever
+  its cause. Mainnet lists `_1` only and keeps the 429 and 504.
 - `/api/country` answers 500 in production mode when `x-vercel-ip-country` is missing. Vercel always
   sends it, so the journeys send it too.

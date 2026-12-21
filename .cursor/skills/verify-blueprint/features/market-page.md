@@ -6,7 +6,8 @@ its interest rate model and market parameters, and the action card to supply col
 ## Sub-features
 
 - `market-metrics` shows Total Supply, Available to Borrow and Net Rate (1d).
-- `market-info` shows the interest rate model and LLTV, oracle and assets.
+- `market-irm` shows the interest rate model in its own card.
+- `market-info` shows LLTV, liquidation penalty, oracle and assets.
 - `market-allocation` lists the vaults supplying the market.
 - `market-borrow-form` offers collateral and borrow inputs.
 
