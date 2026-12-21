@@ -1,4 +1,4 @@
-import { fetchJsonResponse } from "@/common/utils/fetch";
+import { FetchFailedError, fetchJsonResponse } from "@/common/utils/fetch";
 import { tryCatch } from "@/common/utils/tryCatch";
 import { APP_CONFIG, SUPPORTED_CHAIN_IDS } from "@/config";
 import type { SupportedChainId } from "@/config/types";
@@ -78,10 +78,19 @@ export async function POST(request: Request, { params }: { params: Promise<{ cha
   const { data, error: requestError } = await tryCatch(makeRpcRequestWithFallbacks(rpcRequest, rpcUrls));
   if (requestError) {
     console.error("Failed to fetch RPC response", requestError);
-    return Response.json({ error: "Failed to fetch RPC response" }, { status: 500 });
+    return Response.json({ error: "Failed to fetch RPC response" }, { status: upstreamFailureStatus(requestError) });
   }
 
   return Response.json(data);
+}
+
+// The proxy itself did not fail, so no 500: a rate-limited upstream stays 429, a timeout is 504 and
+// any other upstream failure is 502. viem retries all three, as it did the 500.
+function upstreamFailureStatus(error: Error) {
+  if (!(error instanceof FetchFailedError)) return 502;
+  if (error.status === 429) return 429;
+  if (error.timedOut) return 504;
+  return 502;
 }
 
 // This sequentially fallsback on each url in rpcUrls if the request fails
