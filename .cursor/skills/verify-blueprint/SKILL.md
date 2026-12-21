@@ -168,9 +168,7 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
 - A launched instance keeps polling Core REST. Stop it with `cleanup` as soon as the run ends.
 - RPC: Preview and Development set one Morpho eRPC endpoint per chain as `<CHAIN>_RPC_URL_1` and no
   `_2` fallback; a batch of 8 through `/api/rpc/1` and `/api/rpc/8453` answers 200 on Preview.
-- `/api/rpc/<chainId>` answers 502, never 429 or 504, when that endpoint fails on any chain but
-  mainnet: the app still lists the unset `<CHAIN>_RPC_URL_2` as a fallback, and the request to it
-  fails without a status. Read a Base 502 in a report as "the eRPC endpoint failed", whatever
-  its cause. Mainnet lists `_1` only and keeps the 429 and 504.
+- The app skips an unset `<CHAIN>_RPC_URL_2`, so when that one endpoint fails, `/api/rpc/<chainId>`
+  answers with its result on every chain: 429 when it rate-limits, 504 on a timeout, 502 otherwise.
 - `/api/country` answers 500 in production mode when `x-vercel-ip-country` is missing. Vercel always
   sends it, so the journeys send it too.

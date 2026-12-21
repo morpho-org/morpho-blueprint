@@ -23,6 +23,10 @@ export const SUPPORTED_CHAIN_IDS = [
   hyperevm.id,
 ] as const;
 
+function rpcUrls(first: string, ...fallbacks: (string | undefined)[]): [string, ...string[]] {
+  return [first, ...fallbacks.filter((url): url is string => !!url)];
+}
+
 // Custom tags for your vaults which can be used within the VaultConfig
 // These are used for sorting on the earn page, and a badge on the vault page
 export const VAULT_TAG_OPTIONS = [] as const;
@@ -92,31 +96,31 @@ export const APP_CONFIG: AppConfig = {
     },
     [base.id]: {
       chain: base,
-      rpcUrls: [process.env.BASE_RPC_URL_1!, process.env.BASE_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.BASE_RPC_URL_1!, process.env.BASE_RPC_URL_2),
     },
     [polygon.id]: {
       chain: polygon,
-      rpcUrls: [process.env.POLYGON_RPC_URL_1!, process.env.POLYGON_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.POLYGON_RPC_URL_1!, process.env.POLYGON_RPC_URL_2),
     },
     [unichain.id]: {
       chain: unichain,
-      rpcUrls: [process.env.UNICHAIN_RPC_URL_1!, process.env.UNICHAIN_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.UNICHAIN_RPC_URL_1!, process.env.UNICHAIN_RPC_URL_2),
     },
     [katana.id]: {
       chain: katana,
-      rpcUrls: [process.env.KATANA_RPC_URL_1!, process.env.KATANA_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.KATANA_RPC_URL_1!, process.env.KATANA_RPC_URL_2),
     },
     [arbitrum.id]: {
       chain: arbitrum,
-      rpcUrls: [process.env.ARBITRUM_RPC_URL_1!, process.env.ARBITRUM_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.ARBITRUM_RPC_URL_1!, process.env.ARBITRUM_RPC_URL_2),
     },
     [worldchain.id]: {
       chain: worldchain,
-      rpcUrls: [process.env.WORLDCHAIN_RPC_URL_1!, process.env.WORLDCHAIN_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.WORLDCHAIN_RPC_URL_1!, process.env.WORLDCHAIN_RPC_URL_2),
     },
     [hyperevm.id]: {
       chain: hyperevm,
-      rpcUrls: [process.env.HYPEREVM_RPC_URL_1!, process.env.HYPEREVM_RPC_URL_2!],
+      rpcUrls: rpcUrls(process.env.HYPEREVM_RPC_URL_1!, process.env.HYPEREVM_RPC_URL_2),
     },
   },
   maxRpcBatchSize: 32,
