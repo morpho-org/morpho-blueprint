@@ -165,6 +165,8 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
   falls back to the keyless public API (5,000 requests per hour per IP). A launch plus one
   `drive-all` used about 765 of them, and on 2026-12-17 the second run of the hour ran out mid-run:
   wallet-connect failed on a 500 from the positions route, not on the build under test.
+- On Node 26, Playwright 1.56.1 to 1.59.1 hangs while unpacking Chromium; 1.60.0 is the first release that
+  installs. This applies to `--playwright-from` installs too.
 - A launched instance keeps polling Core REST. Stop it with `cleanup` as soon as the run ends.
 - RPC: Preview and Development set one Morpho eRPC endpoint per chain as `<CHAIN>_RPC_URL_1` and no
   `_2` fallback; a batch of 8 through `/api/rpc/1` and `/api/rpc/8453` answers 200 on Preview.
