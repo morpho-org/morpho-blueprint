@@ -18,7 +18,7 @@ const REPO = path.resolve(SKILL_DIR, "../../..");
 const FEATURES_DIR = path.join(SKILL_DIR, "features");
 const HOME = path.resolve(process.env.VERIFY_BLUEPRINT_HOME ?? path.join(os.homedir(), ".cache", "verify-blueprint"));
 const REPO_KEY = createHash("sha256").update(REPO).digest("hex").slice(0, 8);
-const PLAYWRIGHT_VERSION = "1.56.1";
+const PLAYWRIGHT_VERSION = "1.66.1";
 const DEFAULT_PORT = 3210;
 const PROBE_VAULT = "8453:0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A";
 
