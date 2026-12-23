@@ -60,3 +60,4 @@ overrides:
   "zod@>=3 <4": "4.6.6"
   "@wagmi/connectors@6.2.0>@walletconnect/ethereum-provider": "2.23.10"
   "@walletconnect/universal-provider@2.23.7": "2.23.10"
+  "es-toolkit@1.45.1": "1.53.1"
