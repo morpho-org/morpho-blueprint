@@ -215,6 +215,7 @@ overrides:
   zod@>=3 <4: 4.6.6
   '@wagmi/connectors@6.2.0>@walletconnect/ethereum-provider': 2.23.10
   '@walletconnect/universal-provider@2.23.7': 2.23.10
+  es-toolkit@1.45.1: 1.53.1
 
 importers:
 
@@ -3238,8 +3239,8 @@ packages:
     resolution: {integrity: sha512-j6vWzfrGVfyXxge+O0x5sh6cvxAog0a/4Rdd2K36zCMV5eJ+/+tOAngRO8cODMNWbVRdVlmGZQL2YS3yR8bIUA==}
     engines: {node: '>= 0.4'}
 
-  es-toolkit@1.45.1:
-    resolution: {integrity: sha512-/jhoOj/Fx+A+IIyDNOvO3TItGmlMKhtX8ISAHKE90c4b/k1tqaqEZ+uUqfpU8DMnW5cgNJv606zS55jGvza0Xw==}
+  es-toolkit@1.53.1:
+    resolution: {integrity: sha512-VhMc6IXmexu8iYFfL2aaAww6IvJTdHlqBLruLoEUs33YD4IcP5DdZcLOybMsMmmLsiy1c8PsiLsrM0DdIuuRUA==}
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -7624,7 +7625,7 @@ snapshots:
       '@walletconnect/types': 2.23.10(@vercel/functions@3.1.0)
       '@walletconnect/utils': 2.23.10(@vercel/functions@3.1.0)(typescript@5.9.2)(zod@4.6.6)
       '@walletconnect/window-getters': 1.0.1
-      es-toolkit: 1.45.1
+      es-toolkit: 1.53.1
       events: 3.3.0
       uint8arrays: 3.1.1
     transitivePeerDependencies:
@@ -7873,7 +7874,7 @@ snapshots:
       '@walletconnect/sign-client': 2.23.10(@vercel/functions@3.1.0)(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)
       '@walletconnect/types': 2.23.10(@vercel/functions@3.1.0)
       '@walletconnect/utils': 2.23.10(@vercel/functions@3.1.0)(typescript@5.9.2)(zod@4.6.6)
-      es-toolkit: 1.45.1
+      es-toolkit: 1.53.1
       events: 3.3.0
     transitivePeerDependencies:
       - '@azure/app-configuration'
@@ -8397,7 +8398,7 @@ snapshots:
       has-tostringtag: 1.0.2
       hasown: 2.0.4
 
-  es-toolkit@1.45.1: {}
+  es-toolkit@1.53.1: {}
 
   esbuild@0.28.2:
     optionalDependencies:
