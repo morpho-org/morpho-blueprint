@@ -46,9 +46,9 @@ export const APP_CONFIG: AppConfig = {
       opengraph: "/opengraph-image.png",
       icons: {
         ico: "/icon.ico",
-        "png-64x64": "/icon-64x64.png",
-        "png-192x192": "/icon-192x192.png",
-        "png-512x512": "/icon-512x512.png",
+        "png-64x64": "/icon-64.png",
+        "png-192x192": "/icon-192.png",
+        "png-512x512": "/icon-512.png",
         svg: "/icon.svg",
       },
     },
