@@ -123,7 +123,7 @@ Checks the two dumps field by field. Token amounts and ratios (LTV, LLTV, caps, 
 `screenshots.mjs` takes full-page screenshots on desktop (1440x900) and mobile (390x844) and writes `<name>-report.json` with each page's HTTP status, console errors and failed requests. The Vercel toolbar and Intercom are blocked. Playwright is not a dependency of this repo; install it anywhere and point at it:
 
 ```bash
-npm i --prefix /tmp/pw @playwright/test && npx --prefix /tmp/pw playwright install chromium
+npm i --prefix /tmp/pw @playwright/test@1.66.1 && npx --prefix /tmp/pw playwright install chromium
 
 pnpm build && pnpm start   # local build on http://localhost:3000
 node scripts/verify/screenshots.mjs --url http://localhost:3000 --name local --out /tmp/screens --playwright-from /tmp/pw

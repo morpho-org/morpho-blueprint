@@ -35,7 +35,7 @@ try {
 } catch {
   console.error(
     `@playwright/test not found from ${values["playwright-from"]}. Install it outside the repo, e.g.\n` +
-      "  npm i --prefix /tmp/pw @playwright/test && npx --prefix /tmp/pw playwright install chromium\n" +
+      "  npm i --prefix /tmp/pw @playwright/test@1.66.1 && npx --prefix /tmp/pw playwright install chromium\n" +
       "then pass --playwright-from /tmp/pw",
   );
   process.exit(2);
