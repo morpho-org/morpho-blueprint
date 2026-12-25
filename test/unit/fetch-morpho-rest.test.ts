@@ -72,6 +72,16 @@ describe("fetchMorphoRest", () => {
     expect(trackEvent).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["an HTML page", new Response("<h1>404 Not Found</h1>", { status: 404 })],
+    ["a gateway's JSON", json(404, { message: "no Route matched with those values" })],
+  ])("throws on a 404 that is not the API's own: %s", async (_case, response) => {
+    fetchMock.mockResolvedValueOnce(response);
+    const { fetchMorphoRestResource } = await load();
+
+    await expect(fetchMorphoRestResource("/v0/vaults-v1/1:0xabc")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("throws on any 404 outside a resource read", async () => {
     fetchMock.mockResolvedValueOnce(
       json(404, { statusCode: 404, message: "cannot find vault v1 config", error: "Not Found" }),

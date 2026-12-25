@@ -71,6 +71,7 @@ describe("market page errors", () => {
     ["a chain with trailing characters", "1abc", MARKET],
     ["a chain the app does not support", "999999", MARKET],
     ["a market id that is not hex", "1", "nothex"],
+    ["a full-length market id that is not hex", "1", `0x${"zb".repeat(32)}`],
     ["a market id that is too short", "1", "0x12"],
     ["a market id one character short", "1", MARKET.slice(0, -1)],
     ["a market id that is too long", "1", `${MARKET}ab`],
@@ -91,6 +92,11 @@ describe("market page errors", () => {
     ["a 429", answer(429, "Too many requests"), "Morpho REST 429"],
     ["a 401", answer(401, "Unauthorized"), "Morpho REST 401"],
     ["a 404 for an unknown route", answer(404, "Cannot GET /v0/blue/markets"), "Morpho REST 404"],
+    [
+      "a 404 page from a gateway",
+      async () => new Response("<h1>404 Not Found</h1>", { status: 404 }),
+      "Morpho REST 404",
+    ],
     [
       "a network failure",
       async () => {

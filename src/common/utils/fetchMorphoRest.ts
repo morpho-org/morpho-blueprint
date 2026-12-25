@@ -66,6 +66,7 @@ export class MorphoRestError extends Error {
     readonly status: number,
     readonly path: string,
     readonly detail: string,
+    readonly body?: unknown,
   ) {
     super(`Morpho REST ${status} on ${path}: ${detail}`);
     this.name = "MorphoRestError";
@@ -108,9 +109,13 @@ function errorMessage(body: unknown, fallback: string): string {
 }
 
 // Nest answers a path no controller serves with `Cannot GET <path>`; a known route reports the
-// missing resource in its own words. Only the latter means "not found".
+// missing resource in its own words. Only the latter means "not found". A 404 without Nest's body
+// comes from something in front of the API, such as a gateway, and says nothing about the resource.
 function isMissingResource(error: unknown): boolean {
-  return error instanceof MorphoRestError && error.status === 404 && !error.detail.startsWith("Cannot GET ");
+  if (!(error instanceof MorphoRestError) || error.status !== 404) return false;
+  const { body } = error;
+  const isNestBody = !!body && typeof body === "object" && "statusCode" in body && body.statusCode === 404;
+  return isNestBody && !error.detail.startsWith("Cannot GET ");
 }
 
 // Only failures a second attempt can fix: the network, a timeout, a 5xx or a 429. A 4xx is the
@@ -139,7 +144,7 @@ async function readMorphoRest<T, M>(
 
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      throw new MorphoRestError(response.status, url.pathname, errorMessage(body, response.statusText));
+      throw new MorphoRestError(response.status, url.pathname, errorMessage(body, response.statusText), body);
     }
     return (await response.json()) as T;
   };
