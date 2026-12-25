@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { isHex } from "viem";
+import { type Hex, isHex } from "viem";
 import { DataChart } from "@/common/components/DataChart/DataChart";
 import { BreakcrumbBack } from "@/common/components/ui/breakcrumb-back";
 import { Button } from "@/common/components/ui/button";
@@ -10,7 +10,7 @@ import { Card, CardHeader } from "@/common/components/ui/card";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { DATA_RANGES, type DataRange } from "@/common/utils/chart-ranges";
 import { marketHistoryApyWindow, rateLabel } from "@/common/utils/timeframe";
-import { APP_CONFIG } from "@/config";
+import { APP_CONFIG, SUPPORTED_CHAIN_IDS } from "@/config";
 import type { SupportedChainId } from "@/config/types";
 import { IrmChart } from "@/modules/market/components/IrmChart";
 import { IrmMetrics, IrmMetricsSkeleton } from "@/modules/market/components/IrmMetrics";
@@ -20,7 +20,7 @@ import { MarketKeyMetrics, MarketKeyMetricsSkeleton } from "@/modules/market/com
 import { MarketName } from "@/modules/market/components/MarketName";
 import { MarketPositionHighlight } from "@/modules/market/components/MarketPositionHighlight";
 import { VaultAllocationTable } from "@/modules/market/components/VaultAllocationTable";
-import { getMarket, isNonIdleMarket } from "@/modules/market/data/getMarket";
+import { getMarket, isNonIdleMarket, MarketNotFoundError } from "@/modules/market/data/getMarket";
 import { getSupportedMarketIds } from "@/modules/market/data/getSupportedMarketIds";
 import type { MarketIdentifier } from "@/modules/market/market.types";
 import { extractMarketBorrowApy } from "@/modules/market/utils/extractMarketBorrowApy";
@@ -29,16 +29,14 @@ export const metadata: Metadata = {
   title: `${APP_CONFIG.metadata.name} | Market`,
 };
 
+// 0x and 32 bytes
+const MARKET_ID_LENGTH = 66;
+
 export default async function MarketPage({ params }: { params: Promise<{ chainId: string; marketId: string }> }) {
   const { chainId: chainIdString, marketId } = await params;
-  let chainId: SupportedChainId;
-  try {
-    chainId = Number.parseInt(chainIdString) as SupportedChainId;
-  } catch {
-    notFound();
-  }
+  const chainId = SUPPORTED_CHAIN_IDS.find((id) => String(id) === chainIdString);
 
-  if (!isHex(marketId)) {
+  if (!chainId || !isHex(marketId) || marketId.length !== MARKET_ID_LENGTH) {
     notFound();
   }
 
@@ -126,13 +124,18 @@ export default async function MarketPage({ params }: { params: Promise<{ chainId
   );
 }
 
-async function WhitelistCheck({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-  const supportedMarketIds = await getSupportedMarketIds();
-
-  if (!market) {
-    notFound();
+async function getMarketOrNotFound(chainId: SupportedChainId, marketId: Hex) {
+  try {
+    return await getMarket(chainId, marketId);
+  } catch (error) {
+    if (error instanceof MarketNotFoundError) notFound();
+    throw error;
   }
+}
+
+async function WhitelistCheck({ chainId, marketId }: MarketIdentifier) {
+  await getMarketOrNotFound(chainId, marketId);
+  const supportedMarketIds = await getSupportedMarketIds();
 
   if (supportedMarketIds[chainId as SupportedChainId]?.includes(marketId)) {
     return null;
@@ -150,11 +153,7 @@ async function WhitelistCheck({ chainId, marketId }: MarketIdentifier) {
 }
 
 async function MarketHeader({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-
-  if (!market) {
-    return null;
-  }
+  const market = await getMarketOrNotFound(chainId, marketId);
 
   return (
     <div className="flex flex-col justify-between gap-4 md:flex-row">
@@ -173,20 +172,16 @@ async function MarketHeader({ chainId, marketId }: MarketIdentifier) {
 }
 
 async function KeyMetricsWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-
-  if (!market) {
-    return null;
-  }
+  const market = await getMarketOrNotFound(chainId, marketId);
 
   return <MarketKeyMetrics market={market} />;
 }
 
 async function MarketHistoricalLiquidityChartWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
+  const market = await getMarketOrNotFound(chainId, marketId);
 
   // Null if the chain doesn't support historical data
-  if (!market || !market.historical || !market.collateralAsset) {
+  if (!market.historical || !market.collateralAsset) {
     return null;
   }
 
@@ -233,10 +228,10 @@ async function MarketHistoricalLiquidityChartWrapper({ chainId, marketId }: Mark
 }
 
 async function MarketHistoricalApyChartWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
+  const market = await getMarketOrNotFound(chainId, marketId);
 
   // Null if the chain doesn't support historical data
-  if (!market || !market.historical || !market.collateralAsset) {
+  if (!market.historical || !market.collateralAsset) {
     return null;
   }
 
@@ -278,44 +273,30 @@ async function MarketHistoricalApyChartWrapper({ chainId, marketId }: MarketIden
 }
 
 async function VaultAllocationTableWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-
-  if (!market) {
-    return null;
-  }
+  const market = await getMarketOrNotFound(chainId, marketId);
 
   return <VaultAllocationTable market={market} />;
 }
 
 async function IrmMetricsWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-  if (!market) {
-    return null;
-  }
-
+  const market = await getMarketOrNotFound(chainId, marketId);
   return <IrmMetrics market={market} />;
 }
 
 async function IrmChartWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-  if (!market) {
-    return null;
-  }
+  const market = await getMarketOrNotFound(chainId, marketId);
   return <IrmChart data={market.irm.curve ?? []} currentUtilization={market.utilization} />;
 }
 
 async function MarketInfoWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
-  if (!market) {
-    return null;
-  }
+  const market = await getMarketOrNotFound(chainId, marketId);
   return <MarketInfo market={market} />;
 }
 
 async function MarketActionsWrapper({ chainId, marketId }: MarketIdentifier) {
-  const market = await getMarket(chainId, marketId);
+  const market = await getMarketOrNotFound(chainId, marketId);
 
-  if (!market || !isNonIdleMarket(market)) {
+  if (!isNonIdleMarket(market)) {
     return null;
   }
 
