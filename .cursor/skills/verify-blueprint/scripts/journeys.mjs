@@ -185,14 +185,17 @@ function configuredVaults() {
     // A chain viem does not name the same way is defined in custom-chains/<name>.ts.
     const chainId =
       name && (chains[name] ?? require(path.join(path.dirname(file), "custom-chains", `${name}.ts`))[name])?.id;
-    expect(chainId && entry.initializer?.elements, `cannot read supportedVaults entry ${entry.getText().slice(0, 60)}`);
+    expect(
+      chainId && entry.initializer?.elements,
+      `cannot read supportedVaults entry ${flat(entry.getText()).slice(0, 60)}`,
+    );
     return entry.initializer.elements.map((vault) => {
       const address = vault.properties && /0x[0-9a-fA-F]{40}/.exec(prop(vault, "address")?.getText())?.[0];
       const protocol = vault.properties && /\.MorphoV([12])$/.exec(prop(vault, "protocol")?.getText())?.[1];
       const isHidden = vault.properties && (prop(vault, "isHidden")?.getText() ?? "false");
       expect(
         address && protocol && /^(true|false)$/.test(isHidden),
-        `cannot read the configured vault ${vault.getText().slice(0, 100)}`,
+        `cannot read the configured vault ${flat(vault.getText()).slice(0, 100)}`,
       );
       return { chainId, address, version: `v${protocol}`, isHidden: isHidden === "true" };
     });
