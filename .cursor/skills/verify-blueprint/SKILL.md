@@ -1,6 +1,6 @@
 ---
 name: verify-blueprint
-description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
+description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, mobile market drawers, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
 ---
 
 # verify-blueprint

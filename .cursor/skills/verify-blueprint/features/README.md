@@ -68,11 +68,12 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 - [Vault withdraw](./vault-withdraw.md): the Withdraw form up to the Review dialog and its simulation.
 - [Borrow markets](./borrow-markets.md): the Borrow table and its chain filter.
 - [Market page](./market-page.md): a market's metrics, rate model, info and borrow form.
+- [Market drawers](./market-drawers.md): the Borrow and Repay drawers on a phone.
 - [Legal pages](./legal-pages.md): Terms of Use and Privacy Policy from the footer.
 - [Theme toggle](./theme-toggle.md): light and dark mode from the footer.
-- [Not found](./not-found.md): the 404 page and its way home.
+- [Not found](./not-found.md): the 404 page, bad market URLs and the way home.
 - [API routes](./api-routes.md): `/api/*`, `robots.txt`, `sitemap.xml` and the web manifest.
 
 Not mapped yet: claiming Merkl rewards (the header's sparkles button) needs an address with
-claimable rewards and would end in a signature; the mobile drawers (below the `lg` breakpoint) are
-not driven; deposit and withdraw run on a V1 vault only.
+claimable rewards and would end in a signature; the other mobile drawers (below 1080px),
+such as the vault page's, are not driven; deposit and withdraw run on a V1 vault only.

@@ -9,16 +9,6 @@ import { getErc20BalanceOf } from "./erc20";
 
 const { blue: morpho } = getChainAddresses(1);
 
-export async function getMorphoVaultPosition(
-  client: AnvilTestClient,
-  vaultAddress: Address,
-  accountAddress: Address = client.account.address,
-) {
-  const userShareBalance = await getErc20BalanceOf(client, vaultAddress, accountAddress);
-  const userAssetBalance = await getMorphoVaultSharesToAssets(client, vaultAddress, userShareBalance);
-  return userAssetBalance;
-}
-
 export async function getMorphoMarketPosition(
   client: AnvilTestClient,
   marketId: Hex,
