@@ -68,6 +68,14 @@ interface RestOracleState {
 
 export type { Market, MarketNonIdle };
 
+/** Core reports that the market does not exist, as opposed to a read that failed. */
+export class MarketNotFoundError extends Error {
+  constructor(chainId: number, marketId: string) {
+    super(`Market not found: ${chainId}:${marketId}`);
+    this.name = "MarketNotFoundError";
+  }
+}
+
 export function isNonIdleMarket(market: Market | null): market is MarketNonIdle {
   return !!market && market.isIdle === false && !!market.collateralAsset;
 }
@@ -76,8 +84,8 @@ export function isNonIdleMarket(market: Market | null): market is MarketNonIdle 
  * The market page, from Core REST: params, state, liquidity, borrow APY averages and the oracle
  * price, token metadata and prices, the chain's Merkl borrow rewards, the vaults that supply the
  * market (the configured ones, plus every vault V2 the Blueprint API lists when it is on), the
- * vaults V2 the Public Allocator V2 can reallocate from, and the chart history. Throws when Core
- * does not know the market.
+ * vaults V2 the Public Allocator V2 can reallocate from, and the chart history. Throws a
+ * `MarketNotFoundError` when Core does not know the market, and any other error when a read fails.
  */
 export const getMarket = cache(async (chainId: SupportedChainId, marketId: Hex): Promise<Market> => {
   const selector = restSelector(chainId, marketId);
@@ -85,7 +93,7 @@ export const getMarket = cache(async (chainId: SupportedChainId, marketId: Hex):
   const root = await fetchMorphoRestResource<RestMarketRoot>(`/v0/blue/markets/${selector}`, undefined, {
     revalidate: SECONDS_PER_DAY,
   });
-  if (!root) throw new Error(`Market not found: ${chainId}:${marketId}`);
+  if (!root) throw new MarketNotFoundError(chainId, marketId);
 
   const loanAddress = getAddress(root.data.loan_token);
   const collateralAddress = getAddress(root.data.collateral_token);
@@ -119,7 +127,8 @@ export const getMarket = cache(async (chainId: SupportedChainId, marketId: Hex):
     isIdle ? null : getTokenPriceUsd(chainId, collateralAddress),
     getMerklRewardIndex(chainId),
   ]);
-  if (!state) throw new Error(`Market not found: ${chainId}:${marketId}`);
+  // Core knows the market, so a missing state is a failure on its side.
+  if (!state) throw new Error(`Market state not returned by the API: ${chainId}:${marketId}`);
   // Formatting with a guessed scale would misstate every amount by orders of magnitude.
   if (!loanAsset || (!isIdle && !collateralAsset)) {
     throw new Error(`Market tokens not returned by the API: ${chainId}:${marketId}`);
