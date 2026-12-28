@@ -39,6 +39,7 @@ Preconditions:
 - `Available liquidity` is not checked. On a vault V2 the app shows the total deposits there
   (`extractVaultLiquidity`), not Core REST's `withdrawable_assets`, so a check against the source would
   fail today. Add one when the app reads `withdrawable_assets`.
+- The chart headlines, the fees and the roles are not checked against their source.
 - The page's Total deposits is the sum of the adapters' `real_assets` and the idle assets, not
   `total_assets` itself; the two agree to well under 1%.
 - An adapter kind the app does not know, such as `midnight`, shows as `Vault Adapter` under `Other`.

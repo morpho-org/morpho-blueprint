@@ -139,13 +139,16 @@ async function vaultDepositsUsd(api, { chainId, address }) {
   return (Number(state.total_assets) / 10 ** root.asset.decimals) * price;
 }
 
-async function marketBorrowsUsd(api, { chainId, id }) {
+// `loanTokens` keeps each loan token's decimals and price, which many markets share, for one check.
+async function marketBorrowsUsd(api, { chainId, id }, loanTokens) {
   const market = `/v0/blue/markets/${chainId}:${id}`;
   const [root, state] = await Promise.all([coreRest(api, market), coreRest(api, `${market}/state`)]);
-  const [token, price] = await Promise.all([
-    coreRest(api, `/v0/tokens/${chainId}:${root.loan_token}`),
-    tokenPrice(api, chainId, root.loan_token).catch(nullIfMissing),
-  ]);
+  const key = `${chainId}:${root.loan_token}`;
+  if (!loanTokens.has(key)) {
+    const reads = [coreRest(api, `/v0/tokens/${key}`), tokenPrice(api, chainId, root.loan_token).catch(nullIfMissing)];
+    loanTokens.set(key, Promise.all(reads));
+  }
+  const [token, price] = await loanTokens.get(key);
   return (Number(state.total_borrow_assets) / 10 ** token.decimals) * price;
 }
 
@@ -842,8 +845,9 @@ async function borrowMarkets(t) {
       await rows.first().waitFor();
       const borrowed = usd(await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), NONZERO_USD));
       links = await allRowLinks(page, rows);
+      const loanTokens = new Map();
       const core_rest_total = await checkTotal("Total borrowed", borrowed, links, (chainId, id) =>
-        marketBorrowsUsd(t.api, { chainId, id }),
+        marketBorrowsUsd(t.api, { chainId, id }, loanTokens),
       );
       return { rows: links.length, total_borrowed: borrowed, core_rest_total };
     },

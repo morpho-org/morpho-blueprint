@@ -34,5 +34,6 @@ Preconditions:
 - The table lists only markets the configured vaults allocate to, so it changes when curators
   reallocate. That market list is cached for a day (`getSupportedMarketIds`), so a reallocation can
   take up to a day to show.
-- The total check reads Core REST twice per market, about 200 reads and 8 seconds for 95 markets.
+- The total check reads Core REST twice per market and twice per loan token, about 225 reads and 6
+  seconds for 95 markets.
 - `/borrow` is prerendered and revalidated every minute.

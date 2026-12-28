@@ -171,7 +171,8 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
 
 - The skill needs the Preview env. The Development env has no internal API variables, so the app
   falls back to the keyless public API (5,000 requests per hour per IP). A launch plus one
-  `drive-all` used about 765 of them, and on 2026-12-17 the second run of the hour ran out mid-run:
+  `drive-all` used about 765 of them, plus about 320 since the checks on the totals and the vault V2
+  page, and on 2026-12-17 the second run of the hour ran out mid-run:
   wallet-connect failed on a 500 from the positions route, not on the build under test.
 - On Node 26, Playwright 1.56.1 to 1.59.1 hangs while unpacking Chromium; 1.60.0 is the first release that
   installs. This applies to `--playwright-from` installs too.
