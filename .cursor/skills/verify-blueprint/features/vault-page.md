@@ -29,7 +29,7 @@ Preconditions:
   The step reports them labelled (`{"total_deposits": "$52.37M", ...}`) and fails when Total
   deposits is more than 1% off Core REST's `/state` `total_assets`, scaled by the asset's
   decimals and multiplied by its price, read from the API the run uses. It also fails when
-  Available liquidity differs from `withdrawable_assets` by more than 1% of the deposits, or the
+  Available liquidity differs from `withdrawable_assets` by more than 1% of it, or the
   APY from the one-day average by more than 0.1 point (with Merkl rewards, only when it is zero).
 - **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
   role), and the exposure table links to `/borrow/1/<marketId>` for every market where Core REST's

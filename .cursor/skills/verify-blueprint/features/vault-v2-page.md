@@ -28,7 +28,7 @@ Preconditions:
 - **Open.** Open the vault URL. The heading reads `Steakhouse High Yield USDC` and the page shows
   `Chain: Ethereum`. The step fails when `Total deposits` is more than 1% off Core REST's
   `/v1/vaults-v2/.../state` `total_assets` times the asset's price, `Available liquidity`
-  is off its `withdrawable_assets` times the price by more than 1% of the total deposits, or
+  is off its `withdrawable_assets` times the price by more than 1% of that, or
   `Net APY (1d)` is more than 0.1 point off the one-day average (with Merkl rewards, only when it is
   zero).
 - **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application` role).

@@ -277,11 +277,8 @@ async function checkLiquidity(t, { chainId, address }, stateRoute) {
   for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
     const shown = usd(await waitForText(t.page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
     const [state, price] = await Promise.all([coreRest(t.api, stateRoute), tokenPrice(t.api, chainId, MAINNET_USDC)]);
-    const toUsd = (assets) => (Number(assets) / 1e6) * price;
-    const withdrawable = toUsd(state.withdrawable_assets);
-    // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
-    if (Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * toUsd(state.total_assets))
-      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
+    if (near(parseAmount(shown), withdrawable)) return first ? `${shown} (${first} before the page refreshed)` : shown;
     first ??= shown;
     expect(
       Date.now() < deadline,
