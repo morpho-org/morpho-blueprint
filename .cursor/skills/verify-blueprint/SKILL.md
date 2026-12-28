@@ -24,9 +24,10 @@ node $V cleanup                    # stop what launch started; evidence stays
 ```
 
 A proof run needs a fresh launch: run `cleanup`, then `launch` without `--skip-build`, right before
-`drive-all`. A running instance keeps its rendered pages, and when a page starts failing to render,
-Next goes on serving the last good copy, so the page can still pass. A reused instance is fine for
-debugging, not for proof. `doctor` does not check this.
+`drive-all`. `launch` also clears the data cached by earlier builds. A running instance keeps its
+rendered pages, and when a page starts failing to render, Next goes on serving the last good copy, so
+the page can still pass. A reused instance is fine for debugging, not for proof. `doctor` does not check
+this.
 
 ## Launch
 

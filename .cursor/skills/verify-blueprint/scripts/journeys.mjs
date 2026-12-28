@@ -2,6 +2,7 @@
 // does and records each action with the state it produced. A journey fails on its first unmet
 // expectation, on an uncaught page error, on the app's error boundary or on a same-origin 5xx.
 import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,6 +64,17 @@ async function waitForText(locator, pattern, timeout = STEP_TIMEOUT) {
 
 function expect(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+// Waits for something the page must show, and names it when it never comes.
+async function present(locator, label) {
+  await locator
+    .first()
+    .waitFor()
+    .catch(() => {
+      throw new Error(`the page shows no ${label}`);
+    });
+  return locator.first();
 }
 
 // The journey could not test the app: the watch address lacks a balance outside the app's control, or a
@@ -150,6 +162,77 @@ async function marketBorrowsUsd(api, { chainId, id }, loanTokens) {
   }
   const [token, price] = await loanTokens.get(key);
   return (Number(state.total_borrow_assets) / 10 ** token.decimals) * price;
+}
+
+// The vaults src/config/index.ts lists and does not hide, read from its syntax tree: the file imports
+// React components, so Node cannot run it. An entry this cannot read fails, never goes unchecked.
+function configuredVaults() {
+  const require = createRequire(import.meta.url);
+  const ts = require("typescript");
+  const chains = require("viem/chains");
+  const file = path.resolve(SCRIPTS, "../../../../src/config/index.ts");
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const prop = (object, name) => object.properties.find((p) => p.name?.getText() === name)?.initializer;
+  let list;
+  const visit = (node) => {
+    if (ts.isPropertyAssignment(node) && node.name.getText() === "supportedVaults") list = node.initializer;
+    else ts.forEachChild(node, visit);
+  };
+  visit(source);
+  expect(list?.properties?.length, "no supportedVaults in src/config/index.ts");
+  return list.properties.flatMap((entry) => {
+    const name = /^\[(\w+)\.id\]$/.exec(entry.name?.getText())?.[1];
+    // A chain viem does not name the same way is defined in custom-chains/<name>.ts.
+    const chainId =
+      name && (chains[name] ?? require(path.join(path.dirname(file), "custom-chains", `${name}.ts`))[name])?.id;
+    expect(chainId && entry.initializer?.elements, `cannot read supportedVaults entry ${entry.getText().slice(0, 60)}`);
+    return entry.initializer.elements.flatMap((vault) => {
+      const address = vault.properties && /0x[0-9a-fA-F]{40}/.exec(prop(vault, "address")?.getText())?.[0];
+      const protocol = vault.properties && /\.MorphoV([12])$/.exec(prop(vault, "protocol")?.getText())?.[1];
+      expect(address && protocol, `cannot read the configured vault ${vault.getText().slice(0, 100)}`);
+      return prop(vault, "isHidden")?.getText() === "true" ? [] : [{ chainId, address, version: `v${protocol}` }];
+    });
+  });
+}
+
+// The markets a vault can hold, as the app picks the ones Borrow lists (getVaultMarketIds.ts).
+async function vaultMarkets(api, { chainId, address, version }) {
+  const { allocations } = await coreRest(api, `/v0/vaults-${version}/${chainId}:${address}/allocations`);
+  if (version === "v1") return allocations.flatMap((row) => (row.withdraw_queue_index == null ? [] : [row.market_id]));
+  const inner = allocations.flatMap(({ target }) =>
+    target.vault_address
+      ? [vaultMarkets(api, { chainId, address: target.vault_address, version: target.type.replace("vault_", "") })]
+      : [],
+  );
+  const caps = allocations.flatMap((adapter) => adapter.caps).filter((cap) => cap.cap_type === "market_v1");
+  const usable = caps.filter((cap) => Number(cap.absolute_cap) > 0 || Number(cap.allocated_assets) > 0);
+  return [...usable.map((cap) => cap.market_id), ...(await Promise.all(inner)).flat()];
+}
+
+// Every market with collateral that a configured vault can hold, as its Borrow row links it.
+async function expectedMarketLinks(api, listed) {
+  const vaults = configuredVaults();
+  const markets = await Promise.all(
+    vaults.map(async (vault) => (await vaultMarkets(api, vault)).map((id) => ({ chainId: vault.chainId, id }))),
+  );
+  const links = new Map(markets.flat().map((market) => [`/borrow/${market.chainId}/${market.id}`, market]));
+  // An idle market has no collateral and no row; only an unlisted one needs the read.
+  for (const [href, { chainId, id }] of links) {
+    if (listed.includes(href)) continue;
+    const { collateral_token } = await coreRest(api, `/v0/blue/markets/${chainId}:${id}`);
+    if (/^0x0+$/.test(collateral_token)) links.delete(href);
+  }
+  return [...links.keys()];
+}
+
+function expectListed(expected, links, what) {
+  const listed = links.map((href) => href.toLowerCase());
+  const missing = expected.filter((href) => !listed.includes(href.toLowerCase()));
+  expect(
+    expected.length > 0 && missing.length === 0,
+    `the table misses ${missing.length} of ${expected.length} ${what}: ${missing.slice(0, 3).join(", ")}`,
+  );
+  return expected.length;
 }
 
 const DEPOSITS_TOLERANCE = 0.01;
@@ -440,10 +523,21 @@ async function earnVaultList(t) {
         `Total supplied ${supplied} is less than the ${formatUsd(listed)} the first ${total} rows add up to`,
       );
       links = await allRowLinks(page, rows);
+      const configured = expectListed(
+        configuredVaults().map(({ chainId, address }) => `/earn/${chainId}/${address}`),
+        links,
+        "vaults src/config/index.ts lists",
+      );
       const core_rest_total = await checkTotal("Total supplied", supplied, links, (chainId, address) =>
         vaultDepositsUsd(t.api, { chainId, address }),
       );
-      return { rows: links.length, total_supplied: supplied, first_page_deposits: formatUsd(listed), core_rest_total };
+      return {
+        rows: links.length,
+        configured,
+        total_supplied: supplied,
+        first_page_deposits: formatUsd(listed),
+        core_rest_total,
+      };
     },
   );
   await t.shot("earn-list");
@@ -561,17 +655,19 @@ async function vaultV2Page(t) {
   const { page } = t;
   const { chainId, address, name } = STEAKHOUSE_HIGH_YIELD_V2;
   const id = `${chainId}:${address}`;
+  const metric = (label) =>
+    present(page.getByRole("button", { name: new RegExp(`^${RegExp.escape(label)}`) }), `"${label}" metric`);
   let total = 0;
+  let netApy = 0;
   await t.step(
     "Open a vault V2 page",
     "/earn/1/<Steakhouse High Yield USDC> shows its header, Total deposits, Available liquidity and Net APY, and they match Core REST",
     async () => {
       await openFresh(t, `/earn/${chainId}/${address}`);
-      await page.getByRole("heading", { level: 1, name }).waitFor();
+      await present(page.getByRole("heading", { level: 1, name }), `"${name}" heading`);
       await waitForText(page.locator("main"), /Chain: Ethereum/);
-      const total_deposits = usd(
-        await waitForText(page.getByRole("button", { name: /^Total deposits/ }).first(), /\$\d/),
-      );
+      const total_deposits = usd(await waitForText(await metric("Total deposits"), /\$\d/));
+      await metric("Available liquidity");
       const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_HIGH_YIELD_V2, total_deposits);
       total = parseAmount(total_deposits);
       const [state, { apy }, price] = await Promise.all([
@@ -579,25 +675,45 @@ async function vaultV2Page(t) {
         coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`),
         tokenPrice(t.api, chainId, MAINNET_USDC),
       ]);
+      const net_apy_1d = await checkRate(await metric("Net APY (1d)"), apy);
+      netApy = Number.parseFloat(net_apy_1d);
       return {
         total_deposits,
         ...evidence,
         available_liquidity: await checkLiquidity(page, state, price, total),
-        net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
+        net_apy_1d,
       };
     },
   );
   await t.shot("vault-v2-metrics");
   await t.step(
     "Read the charts and allocation",
-    "Deposits and APY charts render; the Allocation table has one row per adapter with the assets and share Core REST gives it",
+    "Deposits and APY charts render under the deposits and rate Core REST has; the Allocation table has one row per adapter with the assets and share Core REST gives it",
     async () => {
-      await page.getByRole("heading", { name: "Deposits" }).waitFor();
-      await page.getByRole("heading", { name: "APY", exact: true }).waitFor();
+      const headline = async (title, pattern) => {
+        const heading = await present(page.getByRole("heading", { name: title, exact: true }), `"${title}" heading`);
+        const card = page.locator("article").filter({ has: heading });
+        return waitForText(await present(card.locator("dl dd"), `headline on the "${title}" chart`), pattern);
+      };
+      const deposits = await headline("Deposits", /\d/);
+      const rate = await headline("APY", /\d%/);
       const charts = await page.getByRole("application").count();
       expect(charts >= 2, `expected 2 charts, saw ${charts}`);
-      const { allocations } = await coreRest(t.api, `/v0/vaults-v2/${id}/allocations`);
-      const price = await tokenPrice(t.api, chainId, MAINNET_USDC);
+      const [{ allocations }, state, price] = await Promise.all([
+        coreRest(t.api, `/v0/vaults-v2/${id}/allocations`),
+        coreRest(t.api, `/v1/vaults-v2/${id}/state`),
+        tokenPrice(t.api, chainId, MAINNET_USDC),
+      ]);
+      const held = Number(state.total_assets) / 1e6;
+      expect(
+        near(parseAmount(deposits), held),
+        `the Deposits chart is headed ${deposits}, Core REST has ${formatUsd(held).slice(1)} USDC`,
+      );
+      // The Net APY metric is checked against Core REST above; the chart shows the same rate, rewards included.
+      expect(
+        Math.abs(Number.parseFloat(rate) - netApy) <= 0.011,
+        `the APY chart is headed ${rate}, the Net APY metric is ${netApy}%`,
+      );
       const expected = allocations.map(({ adapter_kind, caps }) => {
         const cap = caps.find(({ cap_type }) => cap_type === "adapter");
         const held = (Number(cap.real_assets ?? cap.allocated_assets) / 1e6) * price;
@@ -605,10 +721,11 @@ async function vaultV2Page(t) {
       });
       // A row has four cells: name, allocation, allocation % and Net APY, one figure in each of the middle two.
       const table = page.locator("article").filter({ hasText: "Vaults / Markets" });
+      await present(table, '"Allocation" table');
       const rows = table.locator(
         "xpath=.//*[count(*)=4 and count(*[2]//number-flow-react)=1 and count(*[3]//number-flow-react)=1]",
       );
-      await rows.first().waitFor();
+      await present(rows, 'row in the "Allocation" table');
       const shown = [];
       for (const row of await rows.all()) {
         const cell = (at) => row.locator(":scope > *").nth(at);
@@ -638,11 +755,27 @@ async function vaultV2Page(t) {
         );
         left.splice(at, 1);
       }
-      return `${charts} charts; ${evidence}`;
+      return `${charts} charts, headed ${deposits} USDC and ${rate}; ${evidence}`;
     },
   );
   await page.getByText("Vaults / Markets").scrollIntoViewIfNeeded();
   await t.shot("vault-v2-allocation");
+  await t.step("Read the fees", "Performance Fee and Management Fee are the ones Core REST has", async () => {
+    const { performance_fee_wad, management_fee_wad } = await coreRest(t.api, `/v0/vaults-v2/${id}`);
+    // Core REST serves null for a fee never set, and the management fee as its on-chain rate per second.
+    const fees = {
+      "Performance Fee": Number(performance_fee_wad ?? 0) / 1e16,
+      "Management Fee": (Number(management_fee_wad ?? 0) * 365 * 24 * 3600) / 1e16,
+    };
+    for (const [label, expected] of Object.entries(fees)) {
+      const text = await waitForText(await metric(label), /\d%/);
+      const [, fee] = /([\d.]+)%/.exec(text);
+      expect(Math.abs(Number(fee) - expected) <= 0.011, `${label} is ${fee}%, Core REST has ${expected.toFixed(2)}%`);
+      fees[label] = `${fee}%`;
+    }
+    return fees;
+  });
+  await t.shot("vault-v2-fees");
 }
 
 async function connectWatchWallet(t) {
@@ -855,11 +988,16 @@ async function borrowMarkets(t) {
       await rows.first().waitFor();
       const borrowed = usd(await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), NONZERO_USD));
       links = await allRowLinks(page, rows);
+      const expected = expectListed(
+        await expectedMarketLinks(t.api, links),
+        links,
+        "markets the configured vaults can hold",
+      );
       const loanTokens = new Map();
       const core_rest_total = await checkTotal("Total borrowed", borrowed, links, (chainId, id) =>
         marketBorrowsUsd(t.api, { chainId, id }, loanTokens),
       );
-      return { rows: links.length, total_borrowed: borrowed, core_rest_total };
+      return { rows: links.length, expected, total_borrowed: borrowed, core_rest_total };
     },
   );
   await t.shot("borrow-list");

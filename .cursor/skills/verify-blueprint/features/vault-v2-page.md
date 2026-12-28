@@ -10,6 +10,7 @@ than a V1 page, so a V1 pass says nothing about it.
 - `vault-v2-metrics` shows Total deposits, Available liquidity and Net APY (1d).
 - `vault-v2-charts` draws the Deposits and APY charts.
 - `vault-v2-allocation` lists the adapters with their allocation in dollars and percent.
+- `vault-v2-fees` shows the performance and management fees.
 
 ## How to get to it (user POV)
 
@@ -30,15 +31,20 @@ Preconditions:
   is off its `withdrawable_assets` times the price by more than 1% of the total deposits, or
   `Net APY (1d)` is more than 0.1 point off the one-day average (with Merkl rewards, only when it is
   zero).
-- **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
-  role). The `Allocation` table has exactly one row per adapter in Core REST's `/allocations`, each with
-  the adapter's `real_assets` in dollars and its share of the total, within 1% of the vault's deposits.
-  A market adapter's row reads `Morpho Market Adapter`.
-- **Proof.** Screenshots `01-vault-v2-metrics.png`, `02-vault-v2-allocation.png`.
+- **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application` role).
+  The Deposits chart's headline is within 1% of `total_assets`, in USDC, and the APY chart's is the `Net
+  APY (1d)` checked above. The `Allocation` table has exactly one row per adapter in Core REST's
+  `/allocations`, each with the adapter's `real_assets` in dollars and its share of the total, within 1%
+  of the vault's deposits. A market adapter's row reads `Morpho Market Adapter`.
+- **Fees.** `Performance Fee` and `Management Fee` under `Vault Info` match `performance_fee_wad` and the
+  yearly `management_fee_wad` of Core REST's `/v0/vaults-v2/...`, to the two decimals shown.
+- **Proof.** Screenshots `01-vault-v2-metrics.png`, `02-vault-v2-allocation.png`, `03-vault-v2-fees.png`.
 
 ## Gotchas
 
-- The chart headlines, the fees and the roles are not checked against their source.
+- The curves and the roles are not checked against their source.
+- This vault has no management fee, so a wrong scale on that fee would still show `0.00%` and pass.
+- A missing heading, metric or table fails with its name, such as `the page shows no "Deposits" heading`.
 - The page's Total deposits is the sum of the adapters' `real_assets` and the idle assets, not
   `total_assets` itself; the two agree to well under 1%.
 - An adapter kind the app does not know, such as `midnight`, shows as `Vault Adapter` under `Other`.
