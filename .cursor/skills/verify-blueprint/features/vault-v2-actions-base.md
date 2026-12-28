@@ -20,7 +20,7 @@ these actions while the vault page still renders.
 Preconditions:
 
 - `doctor` passes. The journey uses `Gauntlet USDC Frontier` on Base (`GAUNTLET_FRONTIER_V2` in `scripts/journeys.mjs`).
-- One of the vault's first 100 depositors on Core REST is an EOA holding 10 USDC and 20 to 1,000,000 USDC
+- One of the vault's first 1,000 depositors on Core REST is an EOA holding 10 USDC and 20 to 9,900 USDC
   in the vault, read on chain through `/api/rpc`; otherwise the journey is `inconclusive`. It is this
   journey's own watch address: `--watch-address` does not apply. The report has it under `watchWallet`.
 
@@ -28,7 +28,7 @@ Preconditions:
   `Review` opens a dialog with `Supply USDC 10.00`.
 - **Withdraw part.** On the `Withdraw` tab, type `10`. The preview goes down by 10. `Review` opens a
   dialog with `Withdraw USDC 10.00`.
-- **Withdraw all.** Choose `Max`. The preview goes to 0. `Review` opens the dialog.
+- **Withdraw all.** Choose `Max`. The preview goes to 0. `Review` opens a dialog with the whole position.
 - **No signing.** Press Escape after each. The wallet log has no signing request.
 - **Proof.** Screenshots `01-supply-review.png`, `02-partial-withdraw-review.png`,
   `03-max-withdraw-review.png`.

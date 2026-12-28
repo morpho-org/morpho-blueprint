@@ -417,15 +417,17 @@ async function checkWatchBalances(t, needs) {
 }
 
 // The V2 journeys act on one vault each, so each needs a holder of that vault, not the Spark one: the first
-// depositor on Core REST that is an EOA holding the USDC the journey types and more than it withdraws.
+// depositor on Core REST that is an EOA holding the USDC the journey types and more than it withdraws. Up to
+// 9,999 the app shows cents; above, it rounds to 10 and would hide a wrong amount.
 const V2_AMOUNT = 10;
+const V2_MAX_HELD = 9900;
 async function resolveV2Holder(baseUrl, api, vault) {
   const usdc = vault.chainId === 1 ? MAINNET_USDC : BASE_USDC;
-  const positions = await coreRest(api, `/v0/vaults-v2/${vault.chainId}:${vault.address}/positions?limit=100`);
+  const positions = await coreRest(api, `/v0/vaults-v2/${vault.chainId}:${vault.address}/positions?limit=1000`);
   const latest = (method, params) => rpc(baseUrl, vault.chainId, method, [...params, "latest"]);
   let checked = 0;
   for (const { user_address: address, assets } of positions) {
-    if (Number(assets) < 2 * V2_AMOUNT * 1e6 || Number(assets) >= 1e12) continue;
+    if (Number(assets) < 2 * V2_AMOUNT * 1e6 || Number(assets) >= V2_MAX_HELD * 1e6) continue;
     checked++;
     if ((await latest("eth_getCode", [address])) !== "0x") continue;
     const holder = address.slice(2).toLowerCase().padStart(64, "0");
@@ -434,10 +436,10 @@ async function resolveV2Holder(baseUrl, api, vault) {
     if (wallet < V2_AMOUNT) continue;
     const shares = (await balance(vault.address)).toString(16).padStart(64, "0");
     const held = Number(BigInt(await latest("eth_call", [{ to: vault.address, data: `0x07a2d13a${shares}` }]))) / 1e6;
-    if (held >= 2 * V2_AMOUNT && held < 1e6) return { address, chainId: vault.chainId, usdc: wallet, held };
+    if (held >= 2 * V2_AMOUNT && held < V2_MAX_HELD) return { address, chainId: vault.chainId, usdc: wallet, held };
   }
   throw new JourneyInconclusive(
-    `none of the ${checked} ${vault.name} depositors checked is an EOA holding ${V2_AMOUNT} USDC and ${2 * V2_AMOUNT} to 1,000,000 USDC in the vault`,
+    `none of the ${checked} ${vault.name} depositors checked is an EOA holding ${V2_AMOUNT} USDC and ${2 * V2_AMOUNT} to ${V2_MAX_HELD} USDC in the vault`,
   );
 }
 
@@ -782,7 +784,7 @@ async function openSparkConnected(t) {
   await connectWatchWallet(t);
 }
 
-async function reviewWithoutSigning(t, panel, { verb, amount, label = "", shown = `${amount}\\.00` }) {
+async function reviewWithoutSigning(t, panel, { verb, amount, label = "", held }) {
   const { page } = t;
   await t.step(
     `Review and simulate${label && ` the ${label}`}`,
@@ -794,7 +796,14 @@ async function reviewWithoutSigning(t, panel, { verb, amount, label = "", shown 
         const message = flat(await panel.innerText()).match(/Review (.+)$/)?.[1];
         throw new Error(message ? `simulation failed in the UI: "${message}"` : error.message);
       });
-      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${shown}`));
+      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${held ? "[\\d,.]+" : `${amount}\\.00`}`));
+      if (held) {
+        const figure = parseAmount(text.split(`${verb} USDC `)[1]);
+        expect(
+          Math.abs(figure - held) <= 0.02,
+          `the dialog shows ${verb} USDC ${figure}; the address holds ${held.toFixed(2)} on chain`,
+        );
+      }
       await dialog.getByRole("button", { name: verb, exact: true }).waitFor();
       return text.slice(0, 160);
     },
@@ -908,7 +917,7 @@ const vaultV2Actions = (vault) => async (t) => {
     await withdraw.getByRole("button", { name: "Review" }).waitFor();
     return checkPositionPreview(withdraw, t.watch.held, -t.watch.held);
   });
-  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", label: "max withdraw", shown: "[\\d,.]+[KM]?" });
+  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", label: "max withdraw", held: t.watch.held });
 };
 
 async function borrowMarkets(t) {
