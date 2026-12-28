@@ -365,18 +365,14 @@ function expectSameRows(shown, expected) {
 // typed amount. Each figure is read from its own element: joined in one text, "3,273.88 3,373.88" loses its space.
 async function checkPositionPreview(panel, held, change) {
   const figures = panel.getByText("Supplied", { exact: true }).locator("xpath=..").locator("number-flow-react");
-  // Compact figures are rounded: to 10 above 9,999 ("37.15K"), to 10,000 from a million ("3.13M").
-  const rounding = (value) => (value >= 1e6 ? 1e4 : value > 9999 ? 10 : 0.01);
+  // Cents throughout: every holder stays below 9,999, where the app starts to round. The app's position comes
+  // from Core REST, so it can trail the chain by a few cents of interest.
   let shown = [];
   for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await panel.page().waitForTimeout(250)) {
     const texts = await Promise.all((await figures.all()).map((figure) => figure.ariaSnapshot().catch(() => "")));
     shown = texts.map((text) => parseAmount(flat(text)));
     const [before, after] = shown;
-    if (
-      shown.length === 2 &&
-      near(before, held) &&
-      Math.abs(after - before - change) <= rounding(Math.max(before, after)) + 1e-6
-    )
+    if (shown.length === 2 && Math.abs(before - held) <= 0.05 && Math.abs(after - before - change) <= 0.01 + 1e-6)
       return { supplied_before: before, supplied_after: after };
   }
   throw new Error(
