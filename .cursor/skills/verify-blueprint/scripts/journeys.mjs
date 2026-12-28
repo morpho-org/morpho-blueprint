@@ -133,13 +133,25 @@ const near = (shown, expected) => Math.abs(shown - expected) <= Math.max(DEPOSIT
 // A shown rate against Core REST's native average, within 0.1 point. Merkl rewards, which Core REST does
 // not have, move the shown rate and add a sparkles icon; with them only a zero is refused.
 async function checkRate(metric, native) {
-  const shown = Number(/([\d.]+)%/.exec(await waitForText(metric, /\d%/))[1]);
+  const [, minus, value] = /(-\s?)?([\d.]+)%/.exec(await waitForText(metric, /\d%/));
+  const shown = Number(value) * (minus ? -1 : 1);
   const rewards = (await metric.locator("svg").count()) > 0;
   expect(
-    rewards ? shown > 0 : Math.abs(shown - native * 100) <= 0.1,
+    rewards ? shown !== 0 : Math.abs(shown - native * 100) <= 0.1,
     `the shown rate is ${shown}%, Core REST has ${(native * 100).toFixed(2)}%${rewards ? " before rewards" : ""}`,
   );
   return `${shown}%`;
+}
+
+// Opens a page whose figures are compared with live reads. Next answers an expired page once more from its
+// cache, however old, while it renders a new one, so wait until the cached copy is current.
+async function openFresh(t, route) {
+  const url = `${t.baseUrl}${route}`;
+  for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await t.page.waitForTimeout(500)) {
+    const response = await t.page.request.get(url, { failOnStatusCode: false });
+    if (response.headers()["x-nextjs-cache"] !== "STALE") break;
+  }
+  await t.page.goto(url);
 }
 
 // Every row link of a table, page by page, then back to the first page.
@@ -397,7 +409,7 @@ async function vaultPage(t) {
     "Open a vault page",
     "/earn/1/<Steakhouse USDC> shows its header and key metrics, and they match Core REST",
     async () => {
-      await page.goto(`${t.baseUrl}/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
+      await openFresh(t, `/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
       await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
       await waitForText(main, /Chain: Ethereum/);
       const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
@@ -423,6 +435,7 @@ async function vaultPage(t) {
       };
     },
   );
+  await t.shot("vault-metrics");
   await t.step(
     "Read the charts and allocation",
     "Deposits and APY charts render; the exposure table links every market the vault supplies",
@@ -489,7 +502,7 @@ async function connectWatchWallet(t) {
 async function walletConnect(t) {
   const { page } = t;
   await t.step("Open the wallet list", "Connect opens ConnectKit with the injected wallet listed", async () => {
-    await page.goto(`${t.baseUrl}/earn`);
+    await openFresh(t, "/earn");
     await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText("Connect Wallet").waitFor();
@@ -728,6 +741,7 @@ async function marketPage(t) {
     async () => {
       const [chainId, id] = page.url().split("/").slice(-2);
       const market = `/v0/blue/markets/${chainId}:${id}`;
+      await openFresh(t, `/borrow/${chainId}/${id}`);
       const [root, state, liquidity, averages] = await Promise.all(
         ["", "/state", "/liquidity", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
       );

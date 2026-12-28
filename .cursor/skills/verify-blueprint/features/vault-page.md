@@ -37,7 +37,8 @@ Preconditions:
 - **Range.** Choose `1M` in the Deposits card. The chart's x axis labels change.
 - **Follow a market.** Choose the first exposure row. The URL is `/borrow/1/<64-hex id>` and
   `Market Info` shows.
-- **Proof.** Screenshots `01-vault-page.png`, `02-vault-chart-1m.png`, `03-vault-to-market.png`.
+- **Proof.** Screenshots `01-vault-metrics.png`, `02-vault-page.png`, `03-vault-chart-1m.png`,
+  `04-vault-to-market.png`.
 
 ## Gotchas
 

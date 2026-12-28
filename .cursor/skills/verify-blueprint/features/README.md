@@ -29,7 +29,8 @@ has no journey or a journey has no file.
   Assertions collapse the spaces first. That also joins two neighbouring numbers without a suffix
   (`3,273.88 3,373.88`), so read such a pair one `number-flow-react` element at a time.
 - Check a figure against its source (Core REST or the chain), not only its format: `$0.00` and
-  `0.00%` have the right format too.
+  `0.00%` have the right format too. Open the page with `openFresh` first: after a page expires, Next
+  serves the old copy once more, which can be hours old on a reused instance.
 - Same-origin requests carry `x-vercel-ip-country`, which Vercel's edge adds in production.
   `/_vercel/insights` and `/_vercel/speed-insights` exist only on Vercel; the journeys answer them
   with 204 and list them under `ignored`.

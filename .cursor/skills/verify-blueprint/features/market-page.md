@@ -32,8 +32,8 @@ Preconditions:
 
 ## Gotchas
 
-- The first row is whichever market sorts first today; the journey asserts structure, not a
-  specific market.
+- The first row is whichever market sorts first today, often a tiny one, so the journey names no
+  market: it reads the expected figures for the one it opened.
 - When the market has Merkl rewards (a sparkles icon beside the rate), the shown rate includes them
   and Core REST does not, so the journey only checks that it is not zero.
 - Borrowing up to Review needs a wallet holding the market's collateral and is not driven yet.
