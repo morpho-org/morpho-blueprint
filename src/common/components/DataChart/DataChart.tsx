@@ -33,10 +33,16 @@ export function DataChart<D extends DataEntry>(props: Props<D>) {
   const isTokenAmount = tabOption?.type === "tokenAmount";
   const isApy = tabOption?.type === "apy";
 
-  const [currency, setCurrency] = useState<string | undefined>(
+  const points = allData[CHART_RANGES[range].resolution];
+  const minX = getMinX(points, range);
+  const hasUsdData =
+    isTokenAmount && points.some((d) => d.bucketTimestamp >= minX && (d[tab] as { usd: number | null }).usd !== null);
+
+  const [selectedCurrency, setSelectedCurrency] = useState<string | undefined>(
     isTokenAmount ? tabOption.underlyingAssetSymbol : undefined,
   );
-  const isUsd = isTokenAmount && currency?.toLowerCase() === "usd";
+  const isUsd = hasUsdData && selectedCurrency?.toLowerCase() === "usd";
+  const currency = isUsd ? "USD" : isTokenAmount ? tabOption.underlyingAssetSymbol : undefined;
 
   const field: keyof D[Exclude<keyof D, "bucketTimestamp">] = useMemo(() => {
     if (isTokenAmount) {
@@ -48,7 +54,7 @@ export function DataChart<D extends DataEntry>(props: Props<D>) {
     throw new Error(`Invalid data ${tab.toString()}`);
   }, [tab, isTokenAmount, isApy, isUsd]);
 
-  const data = prepareChartDataWithDomain(allData[CHART_RANGES[range].resolution], range, field);
+  const data = prepareChartDataWithDomain(points, range, field);
   // Count rows where the selected metric actually has a sample: an all-null series (e.g. an APY
   // window on a market younger than it) must show the insufficient-data state, not a blank chart.
   const hasData =
@@ -70,8 +76,6 @@ export function DataChart<D extends DataEntry>(props: Props<D>) {
 
   const value = isTokenAmount ? tabOption?.[isUsd ? "usdValue" : "underlyingAssetValue"] : tabOption?.totalApy;
 
-  const hasUsdData = isTokenAmount && data.some((d) => (d[tab] as { usd: number | null }).usd !== null);
-
   const average = isApy ? tabOption.averageApy[range] : null;
 
   if (!initialRange) {
@@ -86,7 +90,7 @@ export function DataChart<D extends DataEntry>(props: Props<D>) {
           <CurrencySelector
             underlyingAssetSymbol={tabOption.underlyingAssetSymbol}
             currency={currency!}
-            setCurrency={setCurrency}
+            setCurrency={setSelectedCurrency}
           />
         )}
       </header>
@@ -99,7 +103,7 @@ export function DataChart<D extends DataEntry>(props: Props<D>) {
         {label && (
           <ChartHeader
             label={label}
-            currency={isTokenAmount ? currency : undefined}
+            currency={currency}
             description={tabOption?.description}
             value={formatValue(value || (lastItem?.[tab][field] as number))}
           />

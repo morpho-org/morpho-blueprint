@@ -47,27 +47,30 @@ const MARKET_ID = `0x${"ab".repeat(32)}`;
 const POINTS = 100;
 
 /** Daily points up to now, whose last one holds the given collateral. */
-function history(lastCollateral: string): MarketHistoricalEntry[] {
+function history(lastCollateral: string, collateralUsd: number | null = 400, points = POINTS): MarketHistoricalEntry[] {
   const now = Math.floor(Date.now() / 1000);
   const apy = { base: 0.05, total: 0.05 };
-  return Array.from({ length: POINTS }, (_, i) => ({
-    bucketTimestamp: now - (POINTS - 1 - i) * DAY,
+  return Array.from({ length: points }, (_, i) => ({
+    bucketTimestamp: now - (points - 1 - i) * DAY,
     totalSupplied: { formatted: "165", usd: 165 },
     totalBorrowed: { formatted: "150", usd: 150 },
-    totalCollateral: { formatted: i === POINTS - 1 ? lastCollateral : "1", usd: 400 },
+    totalCollateral: { formatted: i === points - 1 ? lastCollateral : "1", usd: collateralUsd },
     borrowApy1d: apy,
     borrowApy7d: apy,
     borrowApy30d: apy,
   }));
 }
 
-function marketWith(historical: Record<"hourly" | "daily" | "weekly", MarketHistoricalEntry[]>) {
+function marketWith(
+  historical: Record<"hourly" | "daily" | "weekly", MarketHistoricalEntry[]>,
+  priceUsd: number | null = 400,
+) {
   return {
     chain: { name: "Ethereum" },
     lltv: { formatted: "0.77" },
     irm: { curve: [] },
     loanAsset: { symbol: "USDC" },
-    collateralAsset: { symbol: "TSLAon", priceUsd: 400 },
+    collateralAsset: { symbol: "TSLAon", priceUsd },
     totalBorrowed: { formatted: "150.89", usd: 150.89 },
     totalSupplied: { formatted: "165.97", usd: 165.97 },
     historical,
@@ -142,5 +145,24 @@ describe("market page Collateral tab", () => {
     page.market = marketWith({ hourly: [], daily: [], weekly: history("1.82") });
     await openCollateralTab();
     expect(headline()).toEqual(["Collateral (TSLAon)", "1.82"]);
+  });
+
+  it.each([
+    { name: "a history that fills the range", days: POINTS },
+    { name: "a history padded to the range", days: 40 },
+  ])("labels a collateral without a USD price with its own token, for $name", async ({ days }) => {
+    const points = history("1.82", null, days);
+    page.market = marketWith({ hourly: points, daily: points, weekly: points }, null);
+    await openCollateralTab();
+    expect(headline()).toEqual(["Collateral (TSLAon)", "1.82"]);
+
+    await press("Borrow");
+    await press("USD");
+    expect(headline()).toEqual(["Borrow (USD)", "$150.89"]);
+    await press("Collateral");
+    expect(headline()).toEqual(["Collateral (TSLAon)", "1.82"]);
+
+    await press("Borrow");
+    expect(headline()).toEqual(["Borrow (USD)", "$150.89"]);
   });
 });
