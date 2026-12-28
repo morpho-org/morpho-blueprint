@@ -18,7 +18,7 @@ describe("Schema Security Tests", () => {
 
       // Should complete in under 100ms
       expect(duration).toBeLessThan(100);
-      expect(result === null || typeof result === "bigint").toBe(true);
+      expect(result).toBe(BigInt(longNumber) * 10n ** 18n);
     });
 
     it("should reject malicious inputs safely", () => {
