@@ -105,6 +105,9 @@ code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through
 | `vault-withdraw` | an EOA with 50 to 1,000,000 USDC in Spark and 0.001 ETH |
 | `api-routes` | 0.01 USDC in Spark |
 
+`vault-v2-actions-ethereum` and `vault-v2-actions-base` ignore `--watch-address`: each takes a depositor of
+its own vault V2 (an EOA with 10 USDC, and 20 to 1,000,000 USDC in the vault).
+
 From a million USDC up, the position preview rounds to 10,000 and would hide the typed amount.
 When the address does not fit, or no depositor qualifies, the journey is `inconclusive` with every
 balance read in its reason: neither a pass nor an app failure. Pass a funded `--watch-address`;
