@@ -21,13 +21,13 @@ a Withdraw button that would start signing.
 Preconditions:
 
 - `doctor` passes, including `rpc-batch-base`.
-- The watch address is an EOA holding 50 to 1,000,000 USDC in `Spark USDC Vault` and 0.001 ETH on Base,
+- The watch address is an EOA holding 50 to 9,800 USDC in `Spark USDC Vault` and 0.001 ETH on Base,
   read on chain before the journey connects; otherwise the journey is `inconclusive`.
 
 - **Tab.** Open the vault and connect. The `Withdraw` tab becomes enabled; choose it. The panel
   shows `Available: <position>`, within 1% of the position read on chain.
 - **Amount.** Type `50` into `Withdraw USDC`. `Review` appears and the panel shows
-  `Supplied <before> <after>`: before is the position read on chain, after is 50 lower.
+  `Supplied <before> <after>`: before is the position read on chain, after is 50 lower, to the cent.
 - **Review.** Choose `Review`. A dialog named `Review` shows `Withdraw USDC 50.00` and a `Withdraw`
   button.
 - **No signing.** Press Escape. The dialog closes; the wallet log has no signing request.

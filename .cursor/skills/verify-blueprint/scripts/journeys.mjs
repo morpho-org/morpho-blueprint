@@ -277,11 +277,8 @@ async function checkLiquidity(t, { chainId, address }, stateRoute) {
   for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
     const shown = usd(await waitForText(t.page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
     const [state, price] = await Promise.all([coreRest(t.api, stateRoute), tokenPrice(t.api, chainId, MAINNET_USDC)]);
-    const toUsd = (assets) => (Number(assets) / 1e6) * price;
-    const withdrawable = toUsd(state.withdrawable_assets);
-    // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
-    if (Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * toUsd(state.total_assets))
-      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
+    if (near(parseAmount(shown), withdrawable)) return first ? `${shown} (${first} before the page refreshed)` : shown;
     first ??= shown;
     expect(
       Date.now() < deadline,
@@ -368,18 +365,14 @@ function expectSameRows(shown, expected) {
 // typed amount. Each figure is read from its own element: joined in one text, "3,273.88 3,373.88" loses its space.
 async function checkPositionPreview(panel, held, change) {
   const figures = panel.getByText("Supplied", { exact: true }).locator("xpath=..").locator("number-flow-react");
-  // Compact figures are rounded: to 10 above 9,999 ("37.15K"), to 10,000 from a million ("3.13M").
-  const rounding = (value) => (value >= 1e6 ? 1e4 : value > 9999 ? 10 : 0.01);
+  // Cents throughout: every holder stays below 9,999, where the app starts to round. The app's position comes
+  // from Core REST, so it can trail the chain by a few cents of interest.
   let shown = [];
   for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await panel.page().waitForTimeout(250)) {
     const texts = await Promise.all((await figures.all()).map((figure) => figure.ariaSnapshot().catch(() => "")));
     shown = texts.map((text) => parseAmount(flat(text)));
     const [before, after] = shown;
-    if (
-      shown.length === 2 &&
-      near(before, held) &&
-      Math.abs(after - before - change) <= rounding(Math.max(before, after)) + 1e-6
-    )
+    if (shown.length === 2 && Math.abs(before - held) <= 0.05 && Math.abs(after - before - change) <= 0.01 + 1e-6)
       return { supplied_before: before, supplied_after: after };
   }
   throw new Error(
@@ -433,12 +426,14 @@ async function readWatchBalances(baseUrl, address, needs = null) {
 }
 
 // What each journey's watch address must hold on Base: the USDC it types, its Spark USDC position and
-// gas. Never lower these to get a pass; pick or pass a funded address. From a million up the preview rounds
-// to 10,000 and would hide the typed amount.
+// gas. Never lower these to get a pass; pick or pass a funded address. Up to 9,999 the preview shows cents;
+// above, it rounds to 10 and would hide a wrong amount, so a position stays below that with the 100 the
+// deposit adds.
+const SPARK_MAX_HELD = 9800;
 const NEEDS = {
   walletConnect: { eoa: true, sparkUsdc: 0.01 },
-  deposit: { eoa: true, baseUsdc: 100, baseEth: 0.001, sparkUsdcBelow: 1e6 },
-  withdraw: { eoa: true, sparkUsdc: 50, baseEth: 0.001, sparkUsdcBelow: 1e6 },
+  deposit: { eoa: true, baseUsdc: 100, baseEth: 0.001, sparkUsdcBelow: SPARK_MAX_HELD },
+  withdraw: { eoa: true, sparkUsdc: 50, baseEth: 0.001, sparkUsdcBelow: SPARK_MAX_HELD },
   apiRoutes: { sparkUsdc: 0.01 },
 };
 const describeNeeds = (needs) =>
@@ -483,15 +478,15 @@ async function resolveWatchAddress(baseUrl, requested, api, needs) {
     expect(/^0x[0-9a-fA-F]{40}$/.test(requested), `--watch-address ${requested} is not an address`);
     return { ...(await readWatchBalances(baseUrl, requested)), source: "--watch-address" };
   }
-  const response = await fetch(
-    `${api.base}/v0/vaults-v1/${SPARK_USDC_BASE.chainId}:${SPARK_USDC_BASE.address}/positions?limit=60`,
-    {
-      headers: api.key ? { "x-api-key": api.key } : {},
-    },
+  // Largest first, so the depositors small enough for the preview to show cents start well down the list.
+  const positions = await coreRest(
+    api,
+    `/v0/vaults-v1/${SPARK_USDC_BASE.chainId}:${SPARK_USDC_BASE.address}/positions?limit=1000`,
   );
-  if (!response.ok) throw new Error(`Core REST positions answered ${response.status}`);
   const checked = [];
-  for (const position of (await response.json()).data ?? []) {
+  for (const position of positions) {
+    const held = Number(position.assets) / 1e6;
+    if (held < (needs.sparkUsdc ?? 0) || held >= (needs.sparkUsdcBelow ?? Number.POSITIVE_INFINITY)) continue;
     const candidate = await readWatchBalances(baseUrl, position.user_address, needs);
     checked.push(candidate);
     if (meets(candidate, needs)) {
@@ -1194,12 +1189,59 @@ async function marketPage(t) {
   await t.shot("market-page");
 }
 
-// Below 1080px the action card becomes two buttons, each opening a drawer. Repay is enabled only
-// for a wallet with a position in the market, so the watch wallet here is one of the market's borrowers.
+// Below 1080px the action card becomes two buttons, each opening a drawer: its title and its input labels
+// must be those of the action chosen.
+async function checkDrawers(t, forms) {
+  const { page } = t;
+  for (const [action, labels] of Object.entries(forms)) {
+    const expected = labels.join(", ");
+    await t.step(
+      `Open the ${action} drawer`,
+      `${action} opens a drawer titled ${action} with ${expected}`,
+      async () => {
+        await page.getByRole("main").getByRole("button", { name: action, exact: true }).click();
+        const drawer = page.getByRole("dialog");
+        const title = flat(await drawer.getByRole("heading").first().innerText());
+        expect(title === action, `the ${action} drawer is titled "${title}"`);
+        const inputs = drawer.getByRole("textbox");
+        await present(inputs, `input in the ${action} drawer`);
+        const shown = (await inputs.evaluateAll((all) => all.map((input) => input.labels?.[0]?.textContent))).join(
+          ", ",
+        );
+        expect(shown === expected, `the ${action} drawer asks for "${shown}", not "${expected}"`);
+        return `titled ${title}, asks for ${shown}`;
+      },
+    );
+    await t.shot(`${action.toLowerCase()}-drawer`);
+    await t.step(`Close the ${action} drawer`, "Close hides the drawer", async () => {
+      await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    });
+  }
+  await t.step("Leave without signing", "no signing request reached the wallet", async () => {
+    const signing = await t.signingAttempts();
+    expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
+    return `wallet requests: ${[...new Set((await t.walletLog()).map((entry) => entry.method))].join(", ")}`;
+  });
+}
+
+async function vaultDrawers(t) {
+  await t.step("Connect on a phone", "at 390x844, Spark USDC on Base connects the watch wallet", async () => {
+    await t.page.setViewportSize({ width: 390, height: 844 });
+    await openSparkConnected(t);
+    await t.page.getByRole("dialog").waitFor({ state: "hidden" });
+    return `connected as ${short(t.watch.address)}`;
+  });
+  await checkDrawers(t, { Supply: ["Supply USDC"], Withdraw: ["Withdraw USDC"] });
+}
+
+// Repay is enabled only for a wallet with a position in the market, so the watch wallet here is one of the
+// market's borrowers.
 async function marketDrawers(t) {
   const { page } = t;
   let market;
   let borrower;
+  let forms;
   await t.step("Pick a market and a borrower", "a market listed on /borrow has a borrower on Core REST", async () => {
     await page.goto(`${t.baseUrl}/borrow`);
     const rows = page.locator('main article a[href^="/borrow/"]');
@@ -1209,7 +1251,16 @@ async function marketDrawers(t) {
       const [chainId, id] = market.split("/").slice(-2);
       const positions = await coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/borrow-positions?limit=1`);
       borrower = positions[0]?.borrower_address;
-      if (borrower) return `${borrower} borrows on ${market}`;
+      if (!borrower) continue;
+      const root = await coreRest(t.api, `/v0/blue/markets/${chainId}:${id}`);
+      const [collateral, loan] = await Promise.all(
+        [root.collateral_token, root.loan_token].map((token) => coreRest(t.api, `/v0/tokens/${chainId}:${token}`)),
+      );
+      forms = {
+        Borrow: [`Add ${collateral.symbol}`, `Borrow ${loan.symbol}`],
+        Repay: [`Repay ${loan.symbol}`, `Withdraw ${collateral.symbol}`],
+      };
+      return `${borrower} borrows on ${market}`;
     }
     throw new JourneyInconclusive(`no borrower on Core REST in the ${links.length} markets on the first page`);
   });
@@ -1228,25 +1279,7 @@ async function marketDrawers(t) {
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     return `connected as ${short(borrower)}`;
   });
-  for (const action of ["Borrow", "Repay"]) {
-    await t.step(`Open the ${action} drawer`, `${action} opens a drawer titled ${action}`, async () => {
-      await page.getByRole("main").getByRole("button", { name: action, exact: true }).click();
-      const drawer = page.getByRole("dialog");
-      const title = flat(await drawer.getByRole("heading").first().innerText());
-      expect(title === action, `the ${action} drawer is titled "${title}"`);
-      return `titled ${title}`;
-    });
-    await t.shot(`${action.toLowerCase()}-drawer`);
-    await t.step(`Close the ${action} drawer`, "Close hides the drawer", async () => {
-      await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
-    });
-  }
-  await t.step("Leave without signing", "no signing request reached the wallet", async () => {
-    const signing = await t.signingAttempts();
-    expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
-    return `wallet requests: ${[...new Set((await t.walletLog()).map((entry) => entry.method))].join(", ")}`;
-  });
+  await checkDrawers(t, forms);
 }
 
 async function legalPages(t) {
@@ -1518,6 +1551,7 @@ export const JOURNEYS = {
   "wallet-connect": { run: walletConnect, wallet: true, needs: NEEDS.walletConnect },
   "vault-deposit": { run: vaultDeposit, wallet: true, needs: NEEDS.deposit },
   "vault-withdraw": { run: vaultWithdraw, wallet: true, needs: NEEDS.withdraw },
+  "vault-drawers": { run: vaultDrawers, wallet: true, needs: NEEDS.walletConnect },
   "vault-v2-actions-ethereum": {
     run: vaultV2Actions(STEAKHOUSE_HIGH_YIELD_V2),
     wallet: true,

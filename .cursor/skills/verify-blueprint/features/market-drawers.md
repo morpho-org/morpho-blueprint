@@ -23,8 +23,10 @@ Preconditions:
   apply, and the first step names it.
 
 - **Connect.** At 390x844, open the market page and connect the borrower through the watch wallet.
-- **Borrow.** Choose `Borrow`. A drawer opens and its title reads `Borrow`. Choose `Close`.
-- **Repay.** Choose `Repay`. A drawer opens and its title reads `Repay`. Choose `Close`.
+- **Borrow.** Choose `Borrow`. A drawer opens, its title reads `Borrow` and its inputs are `Add <collateral>`
+  and `Borrow <loan token>`, with the symbols from Core REST. Choose `Close`.
+- **Repay.** Choose `Repay`. A drawer opens, its title reads `Repay` and its inputs are `Repay <loan token>`
+  and `Withdraw <collateral>`. Choose `Close`.
 - **No signing.** The wallet log has no signing request.
 - **Proof.** Screenshots `01-borrow-drawer.png`, `02-repay-drawer.png`.
 
@@ -32,4 +34,4 @@ Preconditions:
 
 - `Repay` is disabled until the connected wallet's position in this market has loaded, so a failure to
   load positions shows as a timeout on the Repay step.
-- Only the titles are checked, not the forms inside. The vault page's drawers are not driven.
+- Only the title and the input labels are checked: no amount is typed.

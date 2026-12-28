@@ -47,7 +47,9 @@ Preconditions:
 - The QR needs `NEXT_PUBLIC_REOWN_PROJECT_ID` and network access to the WalletConnect relay. No
   phone scans it, so the journey proves the pairing offer, not a completed pairing.
 - The watch wallet stands in for a real extension. It answers accounts, chain and permission
-  requests itself, forwards reads to the app's `/api/rpc`, and rejects signing.
+  requests itself, forwards reads to the app's `/api/rpc`, and rejects signing. It gives its address only
+  once asked to connect: before that, the production site connected by itself while the journey was still
+  using the popup.
 - `connected-positions` reads Core REST user positions; a 429 or 5xx from Core REST fails it.
   When positions fail to load, `Your deposits` reads `$0.00` and `My positions` lists every vault
   with `-` deposits, so the step checks the amounts, not only that the row exists (a run on

@@ -24,6 +24,9 @@
     for (const fn of listeners.get(event) ?? []) fn(value);
   };
   let chainId = cfg.chainId;
+  // As in a real extension, a site sees no account until it asks to connect. Otherwise the app connects by
+  // itself on load, while the journey is still using the Connect popup.
+  let connected = false;
   const hex = (n) => `0x${n.toString(16)}`;
   const rpcError = (code, message) => Object.assign(new Error(message), { code });
 
@@ -36,16 +39,21 @@
     }
     switch (method) {
       case "eth_requestAccounts":
-      case "eth_accounts":
+        connected = true;
         return [cfg.address];
+      case "eth_accounts":
+        return connected ? [cfg.address] : [];
       case "eth_chainId":
         return hex(chainId);
       case "net_version":
         return String(chainId);
       case "wallet_requestPermissions":
-      case "wallet_getPermissions":
+        connected = true;
         return [{ parentCapability: "eth_accounts" }];
+      case "wallet_getPermissions":
+        return connected ? [{ parentCapability: "eth_accounts" }] : [];
       case "wallet_revokePermissions":
+        connected = false;
         return null;
       case "wallet_switchEthereumChain": {
         const next = Number.parseInt(params?.[0]?.chainId, 16);
