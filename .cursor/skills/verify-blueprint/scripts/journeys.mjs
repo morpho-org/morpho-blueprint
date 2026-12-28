@@ -693,7 +693,11 @@ async function vaultV2Page(t) {
       const headline = async (title, pattern) => {
         const heading = await present(page.getByRole("heading", { name: title, exact: true }), `"${title}" heading`);
         const card = page.locator("article").filter({ has: heading });
-        return waitForText(await present(card.locator("dl dd"), `headline on the "${title}" chart`), pattern);
+        const text = await waitForText(
+          await present(card.locator("dl dd"), `headline on the "${title}" chart`),
+          pattern,
+        );
+        return /[\d.,]+[KMB%]?/.exec(text)[0];
       };
       const deposits = await headline("Deposits", /\d/);
       const rate = await headline("APY", /\d%/);
