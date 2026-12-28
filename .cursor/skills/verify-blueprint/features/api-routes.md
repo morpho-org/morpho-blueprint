@@ -29,7 +29,8 @@ Preconditions:
 - **RPC.** `POST /api/rpc/8453` `eth_chainId` with an `Origin` answers 200 `0x2105`;
   `eth_sendRawTransaction` answers 404; no `Origin` answers 401; `/api/rpc/5` answers 400.
 - **Account.** `GET /api/account/<watch>/vault-positions` answers 200 with a Base position whose
-  assets are above zero; `market-positions` and `rewards` answer 200 JSON; `is-ofac-sanctioned`
+  assets are above zero; `market-positions` answers 200 with markets on every
+  configured chain; `rewards` answers 200 JSON; `is-ofac-sanctioned`
   answers `false`; `/api/account/zzz/rewards` answers 400.
 - **Country.** `GET /api/country` with `x-vercel-ip-country: FR` answers `"FR"`.
 - **CSP.** `POST /api/csp-report` with a legacy `csp-report` body answers 200.

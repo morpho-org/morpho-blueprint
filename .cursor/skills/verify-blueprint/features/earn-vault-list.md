@@ -21,9 +21,11 @@ Preconditions:
 - `doctor` passes.
 
 - **Landing.** Open `/`. The URL becomes `/earn`, the `Earn` heading shows, the table lists at
-  least two vault links and `Total supplied` shows a dollar amount.
+  least two vault links, and `Total supplied` is at least the sum of the first page's
+  `Total Deposits`.
 - **Chain filter.** Choose `All Chains`, then the `Base` option, then press Escape. The URL gains
-  `chains=Base`, the table shrinks, and every row subtitle ends in `• Base`.
+  `chains=Base`, every row subtitle ends in `• Base`, and the rows, over all pages, are exactly the
+  Base rows of the unfiltered table.
 - **Open a vault.** Choose the `Spark USDC Vault` row. The URL is
   `/earn/8453/0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A` and the heading reads `Spark USDC Vault`.
 - **Proof.** `node .cursor/skills/verify-blueprint/scripts/verify-blueprint.mjs drive-all --features earn-vault-list`

@@ -13,6 +13,8 @@ const SPARK_USDC_BASE = {
   name: "Spark USDC Vault",
 };
 const STEAKHOUSE_USDC = { chainId: 1, address: "0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB", name: "Steakhouse USDC" };
+const VAULT = `/v0/vaults-v1/${STEAKHOUSE_USDC.chainId}:${STEAKHOUSE_USDC.address}`;
+const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const CHAIN_IDS = [1, 8453, 137, 130, 747474, 42161, 480, 999];
 const WALLET_NAME = "Verify Watch Wallet";
@@ -28,7 +30,9 @@ function parseAmount(text) {
   const scale = { K: 1e3, M: 1e6, B: 1e9 }[match[2]] ?? 1;
   return Number(match[1].replace(/,/g, "")) * scale;
 }
-const usd = (text) => /\$[\d.,]+[KMB]?/.exec(digits(text))?.[0] ?? null;
+// Two decimals exactly: under 10K, a table cell's "$3,273.26 3,273.88" loses the space between its figures.
+const usd = (text) => /\$[\d,]+\.\d{2}[KMB]?/.exec(digits(text))?.[0] ?? null;
+const NONZERO_USD = /\$(?:0\.\d*[1-9]|[1-9])/;
 const formatUsd = (value) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -94,19 +98,22 @@ async function readRowCells(row, columns) {
   return cells;
 }
 
+async function coreRest(api, route) {
+  const response = await fetch(`${api.base}${route}`, { headers: api.key ? { "x-api-key": api.key } : {} });
+  if (!response.ok) throw new Error(`Core REST ${route} answered ${response.status}`);
+  return (await response.json()).data;
+}
+const tokenPrice = async (api, chainId, address) =>
+  (await coreRest(api, `/v0/tokens/${chainId}:${address}/price`)).price;
+
 // Total Deposits as the app derives it (adapters.ts toRestVaultSummaryBase): Core REST's /state
 // total_assets, scaled by the asset's decimals, times its USD price, read from the API the run uses.
 const DEPOSITS_TOLERANCE = 0.01;
 async function checkTotalDeposits(api, { chainId, address }, shown) {
   expect(shown, "no Total Deposits figure to check");
-  const get = async (route) => {
-    const response = await fetch(`${api.base}${route}`, { headers: api.key ? { "x-api-key": api.key } : {} });
-    if (!response.ok) throw new Error(`Core REST ${route} answered ${response.status}`);
-    return (await response.json()).data;
-  };
   const vault = `/v0/vaults-v1/${chainId}:${address}`;
-  const [root, state] = await Promise.all([get(vault), get(`${vault}/state`)]);
-  const { price } = await get(`/v0/tokens/${chainId}:${root.asset.address}/price`);
+  const [root, state] = await Promise.all([coreRest(api, vault), coreRest(api, `${vault}/state`)]);
+  const price = await tokenPrice(api, chainId, root.asset.address);
   const expected = (Number(state.total_assets) / 10 ** root.asset.decimals) * price;
   const drift = Math.abs(parseAmount(shown) - expected) / expected;
   const evidence = {
@@ -118,6 +125,83 @@ async function checkTotalDeposits(api, { chainId, address }, shown) {
     `Total Deposits ${shown} is ${evidence.drift} off Core REST /state total_assets x price (${evidence.core_rest_total_deposits}, ${api.kind})`,
   );
   return evidence;
+}
+
+// A shown figure against its source: 1%, or a cent, since amounts show two decimals.
+const near = (shown, expected) => Math.abs(shown - expected) <= Math.max(DEPOSITS_TOLERANCE * expected, 0.01);
+
+// A shown rate against Core REST's native average, within 0.1 point. Merkl rewards, which Core REST does
+// not have, move the shown rate and add a sparkles icon; with them only a zero is refused.
+async function checkRate(metric, native) {
+  const [, minus, value] = /(-\s?)?([\d.]+)%/.exec(await waitForText(metric, /\d%/));
+  const shown = Number(value) * (minus ? -1 : 1);
+  const rewards = (await metric.locator("svg").count()) > 0;
+  expect(
+    rewards ? shown !== 0 : Math.abs(shown - native * 100) <= 0.1,
+    `the shown rate is ${shown}%, Core REST has ${(native * 100).toFixed(2)}%${rewards ? " before rewards" : ""}`,
+  );
+  return `${shown}%`;
+}
+
+// Opens a page whose figures are compared with live reads. Next answers an expired page once more from its
+// cache, however old, while it renders a new one, so wait until the cached copy is current.
+async function openFresh(t, route) {
+  const url = `${t.baseUrl}${route}`;
+  for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await t.page.waitForTimeout(500)) {
+    const response = await t.page.request.get(url, { failOnStatusCode: false });
+    if (response.headers()["x-nextjs-cache"] !== "STALE") break;
+  }
+  await t.page.goto(url);
+}
+
+// Every row link of a table, page by page, then back to the first page.
+async function allRowLinks(page, rows) {
+  const links = [];
+  const pager = page.locator("main").getByText(/^\d+ of \d+$/);
+  const read = async () => links.push(...(await rows.evaluateAll((all) => all.map((a) => a.getAttribute("href")))));
+  await read();
+  const last = (await pager.count()) ? Number((await pager.innerText()).split(" of ")[1]) : 1;
+  const turn = async (side, to) => {
+    await pager.locator(`xpath=${side}-sibling::button`).click();
+    await pager.filter({ hasText: new RegExp(`^${to} of`) }).waitFor();
+  };
+  for (let at = 2; at <= last; at++) {
+    await turn("following", at);
+    await read();
+  }
+  for (let at = last - 1; at >= 1; at--) await turn("preceding", at);
+  return links;
+}
+
+function expectSameRows(shown, expected) {
+  const missing = expected.filter((href) => !shown.includes(href));
+  expect(
+    expected.length > 0 && missing.length === 0 && shown.length === expected.length,
+    `the filter shows ${shown.length} rows, the unfiltered table has ${expected.length} on Base (missing ${missing.slice(0, 3).join(", ") || "none"})`,
+  );
+}
+
+// The "Supplied <before> <after>" preview: before is what the address holds on chain, after differs by the
+// typed amount. Each figure is read from its own element: joined in one text, "3,273.88 3,373.88" loses its space.
+async function checkPositionPreview(panel, held, change) {
+  const figures = panel.getByText("Supplied", { exact: true }).locator("xpath=..").locator("number-flow-react");
+  // Compact figures are rounded: to 10 above 9,999 ("37.15K"), to 10,000 from a million ("3.13M").
+  const rounding = (value) => (value >= 1e6 ? 1e4 : value > 9999 ? 10 : 0.01);
+  let shown = [];
+  for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await panel.page().waitForTimeout(250)) {
+    const texts = await Promise.all((await figures.all()).map((figure) => figure.ariaSnapshot().catch(() => "")));
+    shown = texts.map((text) => parseAmount(flat(text)));
+    const [before, after] = shown;
+    if (
+      shown.length === 2 &&
+      near(before, held) &&
+      Math.abs(after - before - change) <= rounding(Math.max(before, after)) + 1e-6
+    )
+      return { supplied_before: before, supplied_after: after };
+  }
+  throw new Error(
+    `the preview shows Supplied ${shown.join(" -> ")}; the address holds ${held.toFixed(2)} on chain and ${change} was typed`,
+  );
 }
 
 const short = (address) => `${address.slice(0, 4)}...${address.slice(-4)}`;
@@ -166,11 +250,12 @@ async function readWatchBalances(baseUrl, address, needs = null) {
 }
 
 // What each journey's watch address must hold on Base: the USDC it types, its Spark USDC position and
-// gas. Never lower these to get a pass; pick or pass a funded address.
+// gas. Never lower these to get a pass; pick or pass a funded address. From a million up the preview rounds
+// to 10,000 and would hide the typed amount.
 const NEEDS = {
   walletConnect: { eoa: true, sparkUsdc: 0.01 },
-  deposit: { eoa: true, baseUsdc: 100, baseEth: 0.001 },
-  withdraw: { eoa: true, sparkUsdc: 50, baseEth: 0.001 },
+  deposit: { eoa: true, baseUsdc: 100, baseEth: 0.001, sparkUsdcBelow: 1e6 },
+  withdraw: { eoa: true, sparkUsdc: 50, baseEth: 0.001, sparkUsdcBelow: 1e6 },
   apiRoutes: { sparkUsdc: 0.01 },
 };
 const describeNeeds = (needs) =>
@@ -178,6 +263,7 @@ const describeNeeds = (needs) =>
     needs.baseUsdc && `${needs.baseUsdc} USDC`,
     needs.baseEth && `${needs.baseEth} ETH`,
     needs.sparkUsdc && `${needs.sparkUsdc} USDC in Spark`,
+    needs.sparkUsdcBelow && `less than ${needs.sparkUsdcBelow} USDC in Spark`,
   ]
     .filter(Boolean)
     .join(", ")} on Base`;
@@ -194,7 +280,8 @@ const meets = (b, needs) =>
   !(needs.eoa && b.isContract) &&
   b.baseUsdc >= (needs.baseUsdc ?? 0) &&
   b.baseEth >= (needs.baseEth ?? 0) &&
-  b.sparkUsdc >= (needs.sparkUsdc ?? 0);
+  b.sparkUsdc >= (needs.sparkUsdc ?? 0) &&
+  b.sparkUsdc < (needs.sparkUsdcBelow ?? Number.POSITIVE_INFINITY);
 function unionNeeds(list) {
   const union = {};
   for (const needs of list) {
@@ -257,18 +344,33 @@ async function earnVaultList(t) {
   const { page } = t;
   const rows = page.locator('main article a[href^="/earn/"]');
   let total = 0;
-  await t.step("Open the app root", "/ redirects to /earn and shows the vault table", async () => {
-    await page.goto(`${t.baseUrl}/`);
-    await page.waitForURL("**/earn");
-    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
-    await rows.first().waitFor();
-    total = await rows.count();
-    expect(total >= 2, `expected at least 2 vault rows, saw ${total}`);
-    const supplied = await waitForText(page.getByRole("button", { name: /^Total supplied/ }), /\$\d/);
-    return `${total} vault rows, ${supplied}`;
-  });
+  let links = [];
+  await t.step(
+    "Open the app root",
+    "/ redirects to /earn and shows the vault table; Total supplied covers the listed deposits",
+    async () => {
+      await page.goto(`${t.baseUrl}/`);
+      await page.waitForURL("**/earn");
+      await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+      await rows.first().waitFor();
+      total = await rows.count();
+      expect(total >= 2, `expected at least 2 vault rows, saw ${total}`);
+      const supplied = usd(await waitForText(page.getByRole("button", { name: /^Total supplied/ }), /\$\d/));
+      let listed = 0;
+      for (const row of await rows.all()) {
+        const { deposits } = await readRowCells(row, { "Total Deposits": "deposits" });
+        listed += parseAmount(deposits);
+      }
+      expect(
+        listed > 0 && parseAmount(supplied) >= listed * (1 - DEPOSITS_TOLERANCE),
+        `Total supplied ${supplied} is less than the ${formatUsd(listed)} the first ${total} rows add up to`,
+      );
+      links = await allRowLinks(page, rows);
+      return { rows: links.length, total_supplied: supplied, first_page_deposits: formatUsd(listed) };
+    },
+  );
   await t.shot("earn-list");
-  await t.step("Filter by chain", "choose Base in All Chains; only Base vaults remain", async () => {
+  await t.step("Filter by chain", "choose Base in All Chains; exactly the Base vaults remain", async () => {
     await page.getByRole("button", { name: "All Chains" }).click();
     await page.getByRole("option", { name: /^Base/ }).click();
     await page.keyboard.press("Escape");
@@ -283,7 +385,12 @@ async function earnVaultList(t) {
       subtitles.length > 0 && offChain.length === 0,
       `rows from other chains: ${offChain.join(", ") || "none listed"}`,
     );
-    return `${subtitles.length} rows shown (of ${total} before), all "• Base"`;
+    const shown = await allRowLinks(page, rows);
+    expectSameRows(
+      shown,
+      links.filter((href) => href.startsWith("/earn/8453/")),
+    );
+    return `${shown.length} rows shown (of ${links.length} before), all "• Base"`;
   });
   await t.shot("earn-filtered-base");
   await t.step("Open a vault from the list", "click Spark USDC Vault; its page opens", async () => {
@@ -300,24 +407,38 @@ async function vaultPage(t) {
   const main = page.locator("main");
   await t.step(
     "Open a vault page",
-    "/earn/1/<Steakhouse USDC> shows its header and key metrics; Total deposits is within 1% of Core REST",
+    "/earn/1/<Steakhouse USDC> shows its header and key metrics, and they match Core REST",
     async () => {
-      await page.goto(`${t.baseUrl}/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
+      await openFresh(t, `/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
       await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
       await waitForText(main, /Chain: Ethereum/);
       const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
       const total_deposits = usd(deposits.replace(/^Total deposits/, ""));
-      const apy = await waitForText(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), /\d%/);
+      const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_USDC, total_deposits);
+      const [state, { apy }, price] = await Promise.all([
+        coreRest(t.api, `${VAULT}/state`),
+        coreRest(t.api, `${VAULT}/apy-averages?lookback=one_day`),
+        tokenPrice(t.api, STEAKHOUSE_USDC.chainId, MAINNET_USDC),
+      ]);
+      const liquidity = usd(await waitForText(page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
+      const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
+      // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
+      expect(
+        Math.abs(parseAmount(liquidity) - withdrawable) <= DEPOSITS_TOLERANCE * parseAmount(total_deposits),
+        `Available liquidity ${liquidity} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)})`,
+      );
       return {
         total_deposits,
-        ...(await checkTotalDeposits(t.api, STEAKHOUSE_USDC, total_deposits)),
-        net_apy_1d: /[\d.]+%/.exec(apy)?.[0] ?? null,
+        ...evidence,
+        available_liquidity: liquidity,
+        net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
       };
     },
   );
+  await t.shot("vault-metrics");
   await t.step(
     "Read the charts and allocation",
-    "Deposits and APY charts render; the exposure table lists markets",
+    "Deposits and APY charts render; the exposure table links every market the vault supplies",
     async () => {
       await page.getByRole("heading", { name: "Deposits" }).waitFor();
       await page.getByRole("heading", { name: "APY", exact: true }).waitFor();
@@ -325,7 +446,19 @@ async function vaultPage(t) {
       expect(charts >= 2, `expected 2 charts, saw ${charts}`);
       const markets = main.locator('a[href^="/borrow/1/"]');
       await markets.first().waitFor();
-      return `${charts} charts, ${await markets.count()} allocated markets`;
+      const linked = (await allRowLinks(page, markets)).map((href) => href.split("/").at(-1));
+      const { allocations } = await coreRest(t.api, `${VAULT}/allocations`);
+      const missing = [];
+      for (const { market_id, supply_assets, supply_cap, withdraw_queue_index } of allocations) {
+        // Under a dollar, a market can come and go between the page's cached read and this one.
+        if (Number(supply_assets) < 1e6 || supply_cap === "0" || withdraw_queue_index == null) continue;
+        if (linked.includes(market_id)) continue;
+        // An idle market has no collateral and no page, so its row has no link.
+        const market = await coreRest(t.api, `/v0/blue/markets/${STEAKHOUSE_USDC.chainId}:${market_id}`);
+        if (!/^0x0+$/.test(market.collateral_token)) missing.push(market_id);
+      }
+      expect(missing.length === 0, `the vault supplies ${missing.join(", ")}, which the exposure table does not link`);
+      return `${charts} charts, ${linked.length} allocated markets`;
     },
   );
   await t.shot("vault-page");
@@ -369,7 +502,7 @@ async function connectWatchWallet(t) {
 async function walletConnect(t) {
   const { page } = t;
   await t.step("Open the wallet list", "Connect opens ConnectKit with the injected wallet listed", async () => {
-    await page.goto(`${t.baseUrl}/earn`);
+    await openFresh(t, "/earn");
     await page.getByRole("banner").getByRole("button", { name: "Connect", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByText("Connect Wallet").waitFor();
@@ -391,15 +524,17 @@ async function walletConnect(t) {
   });
   await t.step(
     "See the connected positions",
-    "Your deposits shows a non-zero total; My positions lists the Spark USDC vault with its deposit and a Total Deposits within 1% of Core REST",
+    "Your deposits shows a non-zero total; My positions lists the Spark USDC vault with the deposit held on chain and a Total Deposits within 1% of Core REST",
     async () => {
-      const deposits = await waitForText(
-        page.getByRole("button", { name: /^Your deposits/ }),
-        /\$(?:0\.\d*[1-9]|[1-9])/,
-      );
+      const deposits = await waitForText(page.getByRole("button", { name: /^Your deposits/ }), NONZERO_USD);
       await page.getByRole("tab", { name: "My positions" }).click();
       const row = page.locator('main article a[href^="/earn/"]').filter({ hasText: SPARK_USDC_BASE.name }).first();
       const cells = await readRowCells(row, { "Your Deposits": "your_deposits", "Total Deposits": "total_deposits" });
+      const held = t.balances.sparkUsdc * (await tokenPrice(t.api, SPARK_USDC_BASE.chainId, BASE_USDC));
+      expect(
+        near(parseAmount(cells.your_deposits), held),
+        `Your Deposits ${cells.your_deposits} is not the ${formatUsd(held)} the address holds in Spark on chain`,
+      );
       return {
         your_deposits_all_vaults: usd(deposits.replace(/^Your deposits/, "")),
         vault: SPARK_USDC_BASE.name,
@@ -494,15 +629,15 @@ async function vaultDeposit(t) {
     const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
     const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
     expect(
-      available >= 100,
+      near(available, t.balances.baseUsdc),
       `${short(t.watch.address)} holds ${t.balances.baseUsdc.toFixed(2)} USDC on chain but the Supply panel shows Available: ${available}`,
     );
     return `Supply form shows Available: ${available}`;
   });
-  await t.step("Enter an amount", "type 100; the form previews the position change and enables Review", async () => {
+  await t.step("Enter an amount", "type 100; the form previews a position 100 higher and enables Review", async () => {
     await panel.getByRole("textbox", { name: "Supply USDC" }).fill("100");
     await panel.getByRole("button", { name: "Review" }).waitFor();
-    return await waitForText(panel, /Supplied [\d.,]+[KMB]? [\d.,]+[KMB]?/);
+    return await checkPositionPreview(panel, t.balances.sparkUsdc, 100);
   });
   await t.shot("supply-form");
   await reviewWithoutSigning(t, panel, { verb: "Supply", amount: 100 });
@@ -531,16 +666,16 @@ async function vaultWithdraw(t) {
       const text = await waitForText(panel, /Available: [\d.,]+[KMB]?/);
       const available = parseAmount(/Available: ([\d.,]+[KMB]?)/.exec(text)[1]);
       expect(
-        available >= 50,
+        near(available, t.balances.sparkUsdc),
         `${short(t.watch.address)} holds ${t.balances.sparkUsdc.toFixed(2)} USDC in Spark on chain but the Withdraw panel shows Available: ${available}`,
       );
       return `Withdraw form shows Available: ${available}`;
     },
   );
-  await t.step("Enter an amount", "type 50; the form previews the lower position and enables Review", async () => {
+  await t.step("Enter an amount", "type 50; the form previews a position 50 lower and enables Review", async () => {
     await panel.getByRole("textbox", { name: "Withdraw USDC" }).fill("50");
     await panel.getByRole("button", { name: "Review" }).waitFor();
-    return await waitForText(panel, /Supplied [\d.,]+[KMB]? [\d.,]+[KMB]?/);
+    return await checkPositionPreview(panel, t.balances.sparkUsdc, -50);
   });
   await t.shot("withdraw-form");
   await reviewWithoutSigning(t, panel, { verb: "Withdraw", amount: 50 });
@@ -549,19 +684,23 @@ async function vaultWithdraw(t) {
 async function borrowMarkets(t) {
   const { page } = t;
   const rows = page.locator('main article a[href^="/borrow/"]');
-  let total = 0;
-  await t.step("Open Borrow from the header", "the Borrow nav link shows the market table", async () => {
-    await page.goto(`${t.baseUrl}/earn`);
-    await page.getByRole("banner").getByRole("link", { name: "Borrow" }).click();
-    await page.waitForURL("**/borrow");
-    await page.getByRole("heading", { level: 1, name: "Borrow" }).waitFor();
-    await rows.first().waitFor();
-    total = await rows.count();
-    const borrowed = await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), /\$\d/);
-    return `${total} market rows, ${borrowed}`;
-  });
+  let links = [];
+  await t.step(
+    "Open Borrow from the header",
+    "the Borrow nav link shows the market table and a non-zero total",
+    async () => {
+      await page.goto(`${t.baseUrl}/earn`);
+      await page.getByRole("banner").getByRole("link", { name: "Borrow" }).click();
+      await page.waitForURL("**/borrow");
+      await page.getByRole("heading", { level: 1, name: "Borrow" }).waitFor();
+      await rows.first().waitFor();
+      const borrowed = await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), NONZERO_USD);
+      links = await allRowLinks(page, rows);
+      return { rows: links.length, total_borrowed: usd(borrowed) };
+    },
+  );
   await t.shot("borrow-list");
-  await t.step("Filter by chain", "choose Base in All Chains; only Base markets remain", async () => {
+  await t.step("Filter by chain", "choose Base in All Chains; exactly the Base markets remain", async () => {
     await page.getByRole("button", { name: "All Chains" }).click();
     await page.getByRole("option", { name: /^Base/ }).click();
     await page.keyboard.press("Escape");
@@ -576,7 +715,12 @@ async function borrowMarkets(t) {
       hrefs.length > 0 && offChain.length === 0,
       `rows from other chains: ${offChain.slice(0, 3).join(", ") || "none listed"}`,
     );
-    return `${hrefs.length} rows shown (page of ${total} before), all /borrow/8453/`;
+    const shown = await allRowLinks(page, rows);
+    expectSameRows(
+      shown,
+      links.filter((href) => href.startsWith("/borrow/8453/")),
+    );
+    return `${shown.length} rows shown (of ${links.length} before), all /borrow/8453/`;
   });
   await t.shot("borrow-filtered-base");
 }
@@ -591,14 +735,53 @@ async function marketPage(t) {
     await page.waitForURL(/\/borrow\/\d+\/0x[0-9a-f]{64}$/);
     return page.url().replace(t.baseUrl, "");
   });
-  await t.step("Read the market", "key metrics, rate model, market info and vault allocation render", async () => {
-    await waitForText(page.getByRole("button", { name: /^Total Supply/ }).first(), /\$\d/);
-    await waitForText(page.getByRole("button", { name: /^Net Rate \(1d\)/ }).first(), /\d%/);
-    await page.getByText("Interest Rate Model").first().waitFor();
-    const lltv = await waitForText(page.getByRole("button", { name: /^LLTV/ }), /LLTV \d/);
-    await page.getByText("Vault Allocation").waitFor();
-    return lltv;
-  });
+  await t.step(
+    "Read the market",
+    "key metrics and LLTV match Core REST; rate model and vault allocation render",
+    async () => {
+      const [chainId, id] = page.url().split("/").slice(-2);
+      const market = `/v0/blue/markets/${chainId}:${id}`;
+      await openFresh(t, `/borrow/${chainId}/${id}`);
+      const [root, state, liquidity, averages] = await Promise.all(
+        ["", "/state", "/liquidity", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
+      );
+      const [token, price] = await Promise.all([
+        coreRest(t.api, `/v0/tokens/${chainId}:${root.loan_token}`),
+        tokenPrice(t.api, chainId, root.loan_token),
+      ]);
+      const toUsd = (raw) => (Number(raw ?? 0) / 10 ** token.decimals) * price;
+      const metric = async (name) => usd(await waitForText(page.getByRole("button", { name }).first(), /\$\d/));
+      const supply = await metric(/^Total Supply/);
+      expect(
+        near(parseAmount(supply), toUsd(state.total_supply_assets)),
+        `Total Supply ${supply} is not Core REST's ${formatUsd(toUsd(state.total_supply_assets))}`,
+      );
+      // The app adds what the Public Allocator can move in only when it has a vault to take it from.
+      const available = await metric(/^Available to Borrow/);
+      const [low, high] = [0, liquidity.reallocatable_liquidity].map(
+        (extra) => toUsd(liquidity.market_liquidity) + toUsd(extra),
+      );
+      const slack = Math.max(DEPOSITS_TOLERANCE * toUsd(state.total_supply_assets), 0.01);
+      expect(
+        parseAmount(available) >= low - slack && parseAmount(available) <= high + slack,
+        `Available to Borrow ${available} is outside Core REST's ${formatUsd(low)} to ${formatUsd(high)}`,
+      );
+      const rate = await checkRate(
+        page.getByRole("button", { name: /^Net Rate \(1d\)/ }).first(),
+        averages.borrow_apy_averages["24h"],
+      );
+      await page.getByText("Interest Rate Model").first().waitFor();
+      const lltv = /LLTV ([\d.]+)%/.exec(
+        await waitForText(page.getByRole("button", { name: /^LLTV/ }), /LLTV [\d.]+%/),
+      )[1];
+      expect(
+        Math.abs(Number(lltv) - Number(root.lltv_wad) / 1e16) <= 0.01,
+        `LLTV ${lltv}% is not Core REST's ${Number(root.lltv_wad) / 1e16}%`,
+      );
+      await page.getByText("Vault Allocation").waitFor();
+      return { total_supply: supply, available_to_borrow: available, net_rate_1d: rate, lltv: `${lltv}%` };
+    },
+  );
   await t.step("See the borrow form", "the Borrow action card offers collateral and borrow inputs", async () => {
     const panel = page.getByRole("tabpanel", { name: "Borrow" });
     await panel.waitFor();
@@ -629,17 +812,30 @@ async function legalPages(t) {
 async function themeToggle(t) {
   const { page } = t;
   const theme = () => page.evaluate(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"));
-  await t.step("Toggle the theme", "the footer toggle flips the page between light and dark", async () => {
-    await page.goto(`${t.baseUrl}/earn`);
-    await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
-    const first = await theme();
-    await page.getByRole("contentinfo").getByRole("button").last().click();
-    await page.waitForFunction(
-      (was) => (document.documentElement.classList.contains("dark") ? "dark" : "light") !== was,
-      first,
-    );
-    return `${first} -> ${await theme()}`;
-  });
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await t.step(
+    "Toggle the theme",
+    "the footer toggle flips the page and its background between light and dark",
+    async () => {
+      await page.goto(`${t.baseUrl}/earn`);
+      await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
+      const first = await theme();
+      const firstBackground = await background();
+      await page.getByRole("contentinfo").getByRole("button").last().click();
+      await page.waitForFunction(
+        (was) => (document.documentElement.classList.contains("dark") ? "dark" : "light") !== was,
+        first,
+      );
+      await page
+        .waitForFunction((was) => getComputedStyle(document.body).backgroundColor !== was, firstBackground, {
+          timeout: 5_000,
+        })
+        .catch(() => {
+          throw new Error(`the theme class changed but the page background stayed ${firstBackground}`);
+        });
+      return `${first} (${firstBackground}) -> ${await theme()} (${await background()})`;
+    },
+  );
   await t.shot("theme-toggled");
   await t.step("Reload", "the chosen theme persists across a reload", async () => {
     const chosen = await theme();
@@ -726,7 +922,12 @@ async function apiRoutes(t) {
   });
   await call("Market positions", "GET", `${account}/market-positions`, {
     expectStatus: 200,
-    check: (text) => `chains ${Object.keys(JSON.parse(text)).join(",")}`,
+    check: (text) => {
+      const chains = Object.keys(JSON.parse(text));
+      const missing = CHAIN_IDS.filter((id) => !chains.includes(String(id)));
+      expect(missing.length === 0, `no markets for chains ${missing.join(", ")}`);
+      return `chains ${chains.join(",")}`;
+    },
   });
   await call("Rewards", "GET", `${account}/rewards`, {
     expectStatus: 200,
@@ -786,7 +987,11 @@ async function apiRoutes(t) {
   });
   await call("Web manifest", "GET", "/manifest.webmanifest", {
     expectStatus: 200,
-    check: (text) => JSON.parse(text).name,
+    check: (text) => {
+      const { name } = JSON.parse(text);
+      expect(name === "Morpho Blueprint", `the manifest name is ${name}`);
+      return name;
+    },
   });
   const escapeHtml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   const rowsHtml = results

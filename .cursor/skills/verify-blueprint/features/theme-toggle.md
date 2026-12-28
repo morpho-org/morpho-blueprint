@@ -19,7 +19,7 @@ Preconditions:
 - `doctor` passes and `APP_CONFIG.featureFlags.enableDarkModeToggle` is true.
 
 - **Switch.** On `/earn`, choose the footer's last button. The `<html>` element gains or loses the
-  `dark` class.
+  `dark` class and the page background changes color.
 - **Persist.** Reload. The class is unchanged.
 - **Proof.** Screenshot `01-theme-toggled.png`.
 

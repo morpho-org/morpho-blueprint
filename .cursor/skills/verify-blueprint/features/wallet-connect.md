@@ -32,7 +32,8 @@ Preconditions:
 - **Positions.** `Your deposits` shows a non-zero dollar amount. Choose the `My positions` tab;
   the `Spark USDC Vault` row shows the user's own deposit beside the vault's total. The step reads
   the `Your Deposits` and `Total Deposits` cells by their column header and reports them labelled
-  (`{"your_deposits": "$37.10K", "total_deposits": "$28.15M", ...}`). It fails when Total
+  (`{"your_deposits": "$37.10K", "total_deposits": "$28.15M", ...}`). It fails when
+  Your Deposits is more than 1% off the Spark position read on chain, and when Total
   Deposits is more than 1% off Core REST's `/state` `total_assets`, scaled by the asset's
   decimals and multiplied by its price, read from the API the run uses.
 - **Disconnect.** Choose the address button, then `Disconnect`. The header shows `Connect`.

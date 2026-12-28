@@ -25,16 +25,20 @@ Preconditions:
   (`/earn/1/0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB`).
 
 - **Open.** Open the vault URL. The heading reads `Steakhouse USDC`, the page shows
-  `Chain: Ethereum`, `Total deposits` shows a dollar amount and `Net APY (1d)` a percentage.
+  `Chain: Ethereum`, and `Total deposits`, `Available liquidity` and `Net APY (1d)` show.
   The step reports them labelled (`{"total_deposits": "$52.37M", ...}`) and fails when Total
   deposits is more than 1% off Core REST's `/state` `total_assets`, scaled by the asset's
-  decimals and multiplied by its price, read from the API the run uses.
+  decimals and multiplied by its price, read from the API the run uses. It also fails when
+  Available liquidity differs from `withdrawable_assets` by more than 1% of the deposits, or the
+  APY from the one-day average by more than 0.1 point (with Merkl rewards, only when it is zero).
 - **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
-  role), and the exposure table has links to `/borrow/1/<marketId>`.
+  role), and the exposure table links to `/borrow/1/<marketId>` for every market where Core REST's
+  `/allocations` has at least 1 USDC supplied. An idle market has no link.
 - **Range.** Choose `1M` in the Deposits card. The chart's x axis labels change.
 - **Follow a market.** Choose the first exposure row. The URL is `/borrow/1/<64-hex id>` and
   `Market Info` shows.
-- **Proof.** Screenshots `01-vault-page.png`, `02-vault-chart-1m.png`, `03-vault-to-market.png`.
+- **Proof.** Screenshots `01-vault-metrics.png`, `02-vault-page.png`, `03-vault-chart-1m.png`,
+  `04-vault-to-market.png`.
 
 ## Gotchas
 
