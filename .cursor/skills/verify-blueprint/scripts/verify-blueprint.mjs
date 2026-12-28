@@ -210,6 +210,8 @@ async function launch(opts) {
   const startedAt = Date.now();
   let build = null;
   if (mode === "prod" && !opts["skip-build"]) {
+    // A build reuses the data the last one cached, such as the list of markets, which the app keeps for a day.
+    rmSync(path.join(REPO, ".next", "cache", "fetch-cache"), { recursive: true, force: true });
     const result = spawnSync("pnpm", ["exec", "next", "build"], {
       cwd: REPO,
       encoding: "utf8",

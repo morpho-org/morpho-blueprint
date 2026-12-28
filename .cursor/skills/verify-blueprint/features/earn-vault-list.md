@@ -20,10 +20,10 @@ Preconditions:
 
 - `doctor` passes.
 
-- **Landing.** Open `/`. The URL becomes `/earn`, the `Earn` heading shows, the table lists at
-  least two vault links, and `Total supplied` is at least the sum of the first page's
-  `Total Deposits`. It is also within 1% of the sum, over the rows of every page, of Core REST's
-  `total_assets` times the asset's price, so a total that is too high fails too.
+- **Landing.** Open `/`. The URL becomes `/earn`, the `Earn` heading shows, the table links every vault
+  `src/config/index.ts` configures and does not hide, and `Total supplied` is at least the sum of the
+  first page's `Total Deposits`. It is also within 1% of the sum, over the rows of every page, of Core
+  REST's `total_assets` times the asset's price, so a total that is too high fails too.
 - **Chain filter.** Choose `All Chains`, then the `Base` option, then press Escape. The URL gains
   `chains=Base`, every row subtitle ends in `• Base`, and the rows, over all pages, are exactly the
   Base rows of the unfiltered table.
@@ -38,6 +38,9 @@ Preconditions:
   by a minute.
 - `Total supplied` also counts vaults the config hides (`isHidden`), which the table leaves out. None
   is hidden today; hiding one makes the total look too high.
+- The configured vaults are read from the syntax tree of `supportedVaults` in `src/config/index.ts`.
+  Keep each entry a literal address and protocol under a `[<chain>.id]` key: anything else fails the
+  step with `cannot read ...` rather than going unchecked.
 - The filter applies on selection. `Apply` (which only closes the list) and `Reset` render in the
   desktop popover and the mobile drawer alike.
 - If the config drops the Base Spark USDC vault, the open-vault step fails; update the journey and
