@@ -1,6 +1,6 @@
 ---
 name: verify-blueprint
-description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, mobile market drawers, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
+description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, mobile market and vault drawers, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
 ---
 
 # verify-blueprint
@@ -92,9 +92,9 @@ driven. Options:
 - `--watch-address <0x...>` pins the watch wallet's address. Pin it when comparing two runs, such as
   before and after a change.
 
-The watch wallet journeys (`wallet-connect`, `vault-deposit`, `vault-withdraw`) and `api-routes`
-need a public Base address with funds. Without `--watch-address`, `drive-all` takes the first of up
-to 60 Spark USDC depositors on Core REST that holds what every selected journey needs. Before each of
+The watch wallet journeys (`wallet-connect`, `vault-deposit`, `vault-withdraw`, `vault-drawers`) and `api-routes`
+need a public Base address with funds. Without `--watch-address`, `drive-all` takes the first of the
+1,000 largest Spark USDC depositors on Core REST that holds what every selected journey needs. Before each of
 those journeys connects, its first step, `Check the watch address on chain`, reads the address's
 code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through the app's own
 `/api/rpc/8453`, for a pinned address too:
@@ -102,14 +102,16 @@ code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through
 | Journey | Needs on Base |
 | --- | --- |
 | `wallet-connect` | an EOA with 0.01 USDC in Spark |
-| `vault-deposit` | an EOA with 100 USDC, 0.001 ETH and less than 1,000,000 USDC in Spark |
-| `vault-withdraw` | an EOA with 50 to 1,000,000 USDC in Spark and 0.001 ETH |
+| `vault-deposit` | an EOA with 100 USDC, 0.001 ETH and less than 9,800 USDC in Spark |
+| `vault-withdraw` | an EOA with 50 to 9,800 USDC in Spark and 0.001 ETH |
+| `vault-drawers` | an EOA with 0.01 USDC in Spark |
 | `api-routes` | 0.01 USDC in Spark |
 
 `vault-v2-actions-ethereum` and `vault-v2-actions-base` ignore `--watch-address`: each takes a depositor of
 its own vault V2 (an EOA with 10 USDC, and 20 to 9,900 USDC in the vault, where the app shows cents).
 
-From a million USDC up, the position preview rounds to 10,000 and would hide the typed amount.
+Above 9,999 the position preview rounds to 10 USDC, and from a million to 10,000, which would hide a wrong
+amount. The limits keep it below that, with what the journey deposits added.
 When the address does not fit, or no depositor qualifies, the journey is `inconclusive` with every
 balance read in its reason: neither a pass nor an app failure. Pass a funded `--watch-address`;
 never lower the amounts. A failing `/api/rpc/8453` read fails the journey, since the wallet reads

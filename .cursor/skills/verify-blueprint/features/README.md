@@ -69,6 +69,7 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 - [Vault withdraw](./vault-withdraw.md): the Withdraw form up to the Review dialog and its simulation.
 - [Vault V2 actions, Ethereum](./vault-v2-actions-ethereum.md) and [Base](./vault-v2-actions-base.md): supply,
   partial and max withdraw on each configured vault V2, up to the Review dialog.
+- [Vault drawers](./vault-drawers.md): the Supply and Withdraw drawers on a phone.
 - [Borrow markets](./borrow-markets.md): the Borrow table and its chain filter.
 - [Market page](./market-page.md): a market's metrics, rate model, info and borrow form.
 - [Market drawers](./market-drawers.md): the Borrow and Repay drawers on a phone.
@@ -78,5 +79,4 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 - [API routes](./api-routes.md): `/api/*`, `robots.txt`, `sitemap.xml` and the web manifest.
 
 Not mapped yet: claiming Merkl rewards (the header's sparkles button) needs an address with
-claimable rewards and would end in a signature; the other mobile drawers (below 1080px),
-such as the vault page's, are not driven.
+claimable rewards and would end in a signature; the other mobile drawers (below 1080px) are not driven.
