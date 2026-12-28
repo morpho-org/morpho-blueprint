@@ -1,6 +1,7 @@
 // Journeys for every feature-map entry in ../features/. Each journey drives the app the way a user
 // does and records each action with the state it produced. A journey fails on its first unmet
 // expectation, on an uncaught page error, on the app's error boundary or on a same-origin 5xx.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -18,6 +19,11 @@ const STEAKHOUSE_HIGH_YIELD_V2 = {
   chainId: 1,
   address: "0xbeeff2C5bF38f90e3482a8b19F12E5a6D2FCa757",
   name: "Steakhouse High Yield USDC",
+};
+const GAUNTLET_FRONTIER_V2 = {
+  chainId: 8453,
+  address: "0x1deEfABEe758AAbdC29a542B24ca3b75aFD56765",
+  name: "Gauntlet USDC Frontier",
 };
 const VAULT = `/v0/vaults-v1/${STEAKHOUSE_USDC.chainId}:${STEAKHOUSE_USDC.address}`;
 const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
@@ -502,6 +508,33 @@ async function checkWatchBalances(t, needs) {
   return balances;
 }
 
+// The V2 journeys act on one vault each, so each needs a holder of that vault, not the Spark one: the first
+// depositor on Core REST that is an EOA holding the USDC the journey types and more than it withdraws. Up to
+// 9,999 the app shows cents; above, it rounds to 10 and would hide a wrong amount.
+const V2_AMOUNT = 10;
+const V2_MAX_HELD = 9900;
+async function resolveV2Holder(baseUrl, api, vault) {
+  const usdc = vault.chainId === 1 ? MAINNET_USDC : BASE_USDC;
+  const positions = await coreRest(api, `/v0/vaults-v2/${vault.chainId}:${vault.address}/positions?limit=1000`);
+  const latest = (method, params) => rpc(baseUrl, vault.chainId, method, [...params, "latest"]);
+  let checked = 0;
+  for (const { user_address: address, assets } of positions) {
+    if (Number(assets) < 2 * V2_AMOUNT * 1e6 || Number(assets) >= V2_MAX_HELD * 1e6) continue;
+    checked++;
+    if ((await latest("eth_getCode", [address])) !== "0x") continue;
+    const holder = address.slice(2).toLowerCase().padStart(64, "0");
+    const balance = async (to) => BigInt(await latest("eth_call", [{ to, data: `0x70a08231${holder}` }]));
+    const wallet = Number(await balance(usdc)) / 1e6;
+    if (wallet < V2_AMOUNT) continue;
+    const shares = (await balance(vault.address)).toString(16).padStart(64, "0");
+    const held = Number(BigInt(await latest("eth_call", [{ to: vault.address, data: `0x07a2d13a${shares}` }]))) / 1e6;
+    if (held >= 2 * V2_AMOUNT && held < V2_MAX_HELD) return { address, chainId: vault.chainId, usdc: wallet, held };
+  }
+  throw new JourneyInconclusive(
+    `none of the ${checked} ${vault.name} depositors checked is an EOA holding ${V2_AMOUNT} USDC and ${2 * V2_AMOUNT} to ${V2_MAX_HELD} USDC in the vault`,
+  );
+}
+
 // ---------- journeys ----------
 
 async function earnVaultList(t) {
@@ -897,10 +930,10 @@ async function openSparkConnected(t) {
   await connectWatchWallet(t);
 }
 
-async function reviewWithoutSigning(t, panel, { verb, amount }) {
+async function reviewWithoutSigning(t, panel, { verb, amount, label = "", held }) {
   const { page } = t;
   await t.step(
-    "Review and simulate",
+    `Review and simulate${label && ` the ${label}`}`,
     "Review runs the simulation and opens the Review dialog without signing",
     async () => {
       await panel.getByRole("button", { name: "Review" }).click();
@@ -909,12 +942,19 @@ async function reviewWithoutSigning(t, panel, { verb, amount }) {
         const message = flat(await panel.innerText()).match(/Review (.+)$/)?.[1];
         throw new Error(message ? `simulation failed in the UI: "${message}"` : error.message);
       });
-      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${amount}\\.00`));
+      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${held ? "[\\d,.]+" : `${amount}\\.00`}`));
+      if (held) {
+        const figure = parseAmount(text.split(`${verb} USDC `)[1]);
+        expect(
+          Math.abs(figure - held) <= 0.02,
+          `the dialog shows ${verb} USDC ${figure}; the address holds ${held.toFixed(2)} on chain`,
+        );
+      }
       await dialog.getByRole("button", { name: verb, exact: true }).waitFor();
       return text.slice(0, 160);
     },
   );
-  await t.shot(`${verb.toLowerCase()}-review`);
+  await t.shot(`${label.replace(/ /g, "-") || verb.toLowerCase()}-review`);
   await t.step("Leave without signing", "close the dialog; no signing request reached the wallet", async () => {
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -983,6 +1023,48 @@ async function vaultWithdraw(t) {
   await t.shot("withdraw-form");
   await reviewWithoutSigning(t, panel, { verb: "Withdraw", amount: 50 });
 }
+
+// Supply, part and all of a position on a vault V2, each up to the Review dialog. Building the transactions reads
+// every adapter the vault holds, so an adapter the SDK doesn't know fails here while the page still renders.
+const vaultV2Actions = (vault) => async (t) => {
+  const { page } = t;
+  const supply = page.getByRole("tabpanel", { name: "Supply" });
+  const withdraw = page.getByRole("tabpanel", { name: "Withdraw" });
+  await t.step("Connect on the vault page", `open ${vault.name} and connect one of its depositors`, async () => {
+    await page.goto(`${t.baseUrl}/earn/${vault.chainId}/${vault.address}`);
+    await page.getByRole("heading", { level: 1, name: vault.name }).waitFor();
+    await connectWatchWallet(t);
+    await waitForText(supply, /Available: [\d.,]+[KMB]?/);
+    return `${short(t.watch.address)} holds ${t.watch.usdc.toFixed(2)} USDC and ${t.watch.held.toFixed(2)} USDC in the vault`;
+  });
+  await t.step(
+    "Enter a supply amount",
+    `type ${V2_AMOUNT}; the form previews a position that much higher`,
+    async () => {
+      await supply.getByRole("textbox", { name: "Supply USDC" }).fill(String(V2_AMOUNT));
+      await supply.getByRole("button", { name: "Review" }).waitFor();
+      return checkPositionPreview(supply, t.watch.held, V2_AMOUNT);
+    },
+  );
+  await reviewWithoutSigning(t, supply, { verb: "Supply", amount: V2_AMOUNT, label: "supply" });
+  await t.step(
+    "Enter a withdraw amount",
+    `on the Withdraw tab, type ${V2_AMOUNT}; the position goes down by it`,
+    async () => {
+      await page.getByRole("tab", { name: "Withdraw" }).click();
+      await withdraw.getByRole("textbox", { name: "Withdraw USDC" }).fill(String(V2_AMOUNT));
+      await withdraw.getByRole("button", { name: "Review" }).waitFor();
+      return checkPositionPreview(withdraw, t.watch.held, -V2_AMOUNT);
+    },
+  );
+  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", amount: V2_AMOUNT, label: "partial withdraw" });
+  await t.step("Choose Max", "Max fills in the whole position", async () => {
+    await withdraw.getByRole("button", { name: "Max" }).click();
+    await withdraw.getByRole("button", { name: "Review" }).waitFor();
+    return checkPositionPreview(withdraw, t.watch.held, -t.watch.held);
+  });
+  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", label: "max withdraw", held: t.watch.held });
+};
 
 async function borrowMarkets(t) {
   const { page } = t;
@@ -1105,6 +1187,61 @@ async function marketPage(t) {
   await t.shot("market-page");
 }
 
+// Below 1080px the action card becomes two buttons, each opening a drawer. Repay is enabled only
+// for a wallet with a position in the market, so the watch wallet here is one of the market's borrowers.
+async function marketDrawers(t) {
+  const { page } = t;
+  let market;
+  let borrower;
+  await t.step("Pick a market and a borrower", "a market listed on /borrow has a borrower on Core REST", async () => {
+    await page.goto(`${t.baseUrl}/borrow`);
+    const rows = page.locator('main article a[href^="/borrow/"]');
+    await rows.first().waitFor();
+    const links = await rows.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
+    for (market of links) {
+      const [chainId, id] = market.split("/").slice(-2);
+      const positions = await coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/borrow-positions?limit=1`);
+      borrower = positions[0]?.borrower_address;
+      if (borrower) return `${borrower} borrows on ${market}`;
+    }
+    throw new JourneyInconclusive(`no borrower on Core REST in the ${links.length} markets on the first page`);
+  });
+  await t.step("Connect on a phone", "at 390x844, the market page connects the borrower", async () => {
+    const config = {
+      address: borrower,
+      chainId: Number(market.split("/")[2]),
+      chainIds: CHAIN_IDS,
+      name: WALLET_NAME,
+    };
+    await page.addInitScript(`window.__VERIFY_WALLET_CONFIG__ = ${JSON.stringify(config)};`);
+    await page.addInitScript({ path: path.join(SCRIPTS, "watch-wallet.js") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(t, market);
+    await connectWatchWallet({ ...t, watch: { address: borrower } });
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    return `connected as ${short(borrower)}`;
+  });
+  for (const action of ["Borrow", "Repay"]) {
+    await t.step(`Open the ${action} drawer`, `${action} opens a drawer titled ${action}`, async () => {
+      await page.getByRole("main").getByRole("button", { name: action, exact: true }).click();
+      const drawer = page.getByRole("dialog");
+      const title = flat(await drawer.getByRole("heading").first().innerText());
+      expect(title === action, `the ${action} drawer is titled "${title}"`);
+      return `titled ${title}`;
+    });
+    await t.shot(`${action.toLowerCase()}-drawer`);
+    await t.step(`Close the ${action} drawer`, "Close hides the drawer", async () => {
+      await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    });
+  }
+  await t.step("Leave without signing", "no signing request reached the wallet", async () => {
+    const signing = await t.signingAttempts();
+    expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
+    return `wallet requests: ${[...new Set((await t.walletLog()).map((entry) => entry.method))].join(", ")}`;
+  });
+}
+
 async function legalPages(t) {
   const { page } = t;
   for (const [link, heading, url] of [
@@ -1169,6 +1306,31 @@ async function notFound(t) {
     return "HTTP 404, Page not found";
   });
   await t.shot("not-found");
+  await t.step(
+    "Open bad market URLs",
+    "an unknown market and malformed market URLs each answer 404 with Page not found",
+    async () => {
+      // A new id on every run: Next caches rendered pages by URL, so a fixed one could answer from an older render.
+      const id = `0x${randomBytes(32).toString("hex")}`;
+      const urls = {
+        "unknown market": `/borrow/1/${id}`,
+        "market id too short": `/borrow/1/${id.slice(0, 20)}`,
+        "market id too long": `/borrow/1/${id}ab`,
+        "unsupported chain": `/borrow/999999/${id}`,
+        "chain not a number": `/borrow/abc/${id}`,
+      };
+      const wrong = [];
+      for (const [label, url] of Object.entries(urls)) {
+        const status = (await page.goto(`${t.baseUrl}${url}`)).status();
+        const title = page.getByRole("heading", { level: 1 }).first();
+        const heading = flat(await title.innerText({ timeout: 10_000 }).catch(() => "no heading"));
+        if (status !== 404 || heading !== "Page not found") wrong.push(`${label}: ${status} "${heading}"`);
+      }
+      expect(wrong.length === 0, wrong.join("; "));
+      return `HTTP 404, Page not found for: ${Object.keys(urls).join(", ")}`;
+    },
+  );
+  await t.shot("bad-market-url");
   await t.step("Return Home", "the button lands on /earn", async () => {
     await page.getByRole("link", { name: "Return Home" }).click();
     await page.waitForURL("**/earn");
@@ -1349,8 +1511,15 @@ export const JOURNEYS = {
   "wallet-connect": { run: walletConnect, wallet: true, needs: NEEDS.walletConnect },
   "vault-deposit": { run: vaultDeposit, wallet: true, needs: NEEDS.deposit },
   "vault-withdraw": { run: vaultWithdraw, wallet: true, needs: NEEDS.withdraw },
+  "vault-v2-actions-ethereum": {
+    run: vaultV2Actions(STEAKHOUSE_HIGH_YIELD_V2),
+    wallet: true,
+    holderOf: STEAKHOUSE_HIGH_YIELD_V2,
+  },
+  "vault-v2-actions-base": { run: vaultV2Actions(GAUNTLET_FRONTIER_V2), wallet: true, holderOf: GAUNTLET_FRONTIER_V2 },
   "borrow-markets": { run: borrowMarkets },
   "market-page": { run: marketPage },
+  "market-drawers": { run: marketDrawers },
   "legal-pages": { run: legalPages },
   "theme-toggle": { run: themeToggle },
   "not-found": { run: notFound },
@@ -1420,6 +1589,20 @@ export async function runJourneys({
         );
         continue;
       }
+      let journeyWatch = watch;
+      if (journey.holderOf) {
+        try {
+          journeyWatch = await resolveV2Holder(baseUrl, api, journey.holderOf);
+          feature.watchWallet = journeyWatch;
+        } catch (error) {
+          const inconclusive = error instanceof JourneyInconclusive;
+          Object.assign(feature, {
+            status: inconclusive ? "inconclusive" : "fail",
+            reason: `${inconclusive ? "inconclusive" : "no watch address"}: ${error.message}`,
+          });
+          continue;
+        }
+      }
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
       // Vercel's edge adds the visitor's country to each request it forwards; a local server gets
@@ -1437,8 +1620,8 @@ export async function runJourneys({
       );
       if (journey.wallet) {
         const config = {
-          address: watch.address,
-          chainId: SPARK_USDC_BASE.chainId,
+          address: journeyWatch.address,
+          chainId: journeyWatch.chainId ?? SPARK_USDC_BASE.chainId,
           chainIds: CHAIN_IDS,
           name: WALLET_NAME,
         };
@@ -1469,7 +1652,7 @@ export async function runJourneys({
         baseUrl,
         logFile,
         country,
-        watch,
+        watch: journeyWatch,
         api,
         async step(action, expectation, fn) {
           const step = { action, expect: expectation, ok: false, detail: null, ms: 0 };

@@ -1,6 +1,6 @@
 ---
 name: verify-blueprint
-description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
+description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, mobile market drawers, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
 ---
 
 # verify-blueprint
@@ -105,6 +105,9 @@ code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through
 | `vault-deposit` | an EOA with 100 USDC, 0.001 ETH and less than 1,000,000 USDC in Spark |
 | `vault-withdraw` | an EOA with 50 to 1,000,000 USDC in Spark and 0.001 ETH |
 | `api-routes` | 0.01 USDC in Spark |
+
+`vault-v2-actions-ethereum` and `vault-v2-actions-base` ignore `--watch-address`: each takes a depositor of
+its own vault V2 (an EOA with 10 USDC, and 20 to 9,900 USDC in the vault, where the app shows cents).
 
 From a million USDC up, the position preview rounds to 10,000 and would hide the typed amount.
 When the address does not fit, or no depositor qualifies, the journey is `inconclusive` with every

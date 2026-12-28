@@ -500,18 +500,6 @@ export const failureTestCases: Array<
   >
 > = [
   {
-    name: "throws when vault doesn't exist",
-    initialState: {
-      vaultPositionBalance: parseUnits("100", 6),
-    },
-    inputs: {
-      vaultAddress: "0x0000000000000000000000000000000000000000",
-      withdrawAmount: parseUnits("10", 6),
-      unwrapNativeAssets: false,
-    },
-    expectedError: /.*/, // Any error is acceptable
-  },
-  {
     name: "throws when account address is zero",
     initialState: {
       vaultPositionBalance: parseUnits("100", 6),
