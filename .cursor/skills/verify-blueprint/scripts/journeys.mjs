@@ -13,6 +13,11 @@ const SPARK_USDC_BASE = {
   name: "Spark USDC Vault",
 };
 const STEAKHOUSE_USDC = { chainId: 1, address: "0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB", name: "Steakhouse USDC" };
+const STEAKHOUSE_HIGH_YIELD_V2 = {
+  chainId: 1,
+  address: "0xbeeff2C5bF38f90e3482a8b19F12E5a6D2FCa757",
+  name: "Steakhouse High Yield USDC",
+};
 const VAULT = `/v0/vaults-v1/${STEAKHOUSE_USDC.chainId}:${STEAKHOUSE_USDC.address}`;
 const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -98,23 +103,75 @@ async function readRowCells(row, columns) {
   return cells;
 }
 
+// Retries what a second attempt can fix (the network, a 429, a 5xx), as the app's own client does.
 async function coreRest(api, route) {
-  const response = await fetch(`${api.base}${route}`, { headers: api.key ? { "x-api-key": api.key } : {} });
-  if (!response.ok) throw new Error(`Core REST ${route} answered ${response.status}`);
-  return (await response.json()).data;
+  let status;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 500 * 3 ** (attempt - 1)));
+    const response = await fetch(`${api.base}${route}`, {
+      headers: api.key ? { "x-api-key": api.key } : {},
+      signal: AbortSignal.timeout(30_000),
+    }).catch((error) => ({ ok: false, status: String(error.cause?.code ?? error.message) }));
+    if (response.ok) return (await response.json()).data;
+    status = response.status;
+    if (typeof status === "number" && status < 500 && status !== 429) break;
+  }
+  throw Object.assign(new Error(`Core REST ${route} answered ${status}`), { status });
 }
+const nullIfMissing = (error) => {
+  if (error.status === 404) return null;
+  throw error;
+};
 const tokenPrice = async (api, chainId, address) =>
   (await coreRest(api, `/v0/tokens/${chainId}:${address}/price`)).price;
 
 // Total Deposits as the app derives it (adapters.ts toRestVaultSummaryBase): Core REST's /state
 // total_assets, scaled by the asset's decimals, times its USD price, read from the API the run uses.
+// An address is a vault V1 or a vault V2; Core REST answers 404 on the other's route.
+async function vaultDepositsUsd(api, { chainId, address }) {
+  const id = `${chainId}:${address}`;
+  const v1 = await coreRest(api, `/v0/vaults-v1/${id}`).catch(nullIfMissing);
+  const root = v1 ?? (await coreRest(api, `/v0/vaults-v2/${id}`));
+  const [state, price] = await Promise.all([
+    coreRest(api, v1 ? `/v0/vaults-v1/${id}/state` : `/v1/vaults-v2/${id}/state`),
+    tokenPrice(api, chainId, root.asset.address).catch(nullIfMissing),
+  ]);
+  return (Number(state.total_assets) / 10 ** root.asset.decimals) * price;
+}
+
+// `loanTokens` keeps each loan token's decimals and price, which many markets share, for one check.
+async function marketBorrowsUsd(api, { chainId, id }, loanTokens) {
+  const market = `/v0/blue/markets/${chainId}:${id}`;
+  const [root, state] = await Promise.all([coreRest(api, market), coreRest(api, `${market}/state`)]);
+  const key = `${chainId}:${root.loan_token}`;
+  if (!loanTokens.has(key)) {
+    const reads = [coreRest(api, `/v0/tokens/${key}`), tokenPrice(api, chainId, root.loan_token).catch(nullIfMissing)];
+    loanTokens.set(key, Promise.all(reads));
+  }
+  const [token, price] = await loanTokens.get(key);
+  return (Number(state.total_borrow_assets) / 10 ** token.decimals) * price;
+}
+
 const DEPOSITS_TOLERANCE = 0.01;
-async function checkTotalDeposits(api, { chainId, address }, shown) {
+
+// A page's total against the sum, over every row of its table, of what Core REST holds for that row.
+async function checkTotal(label, shown, links, readUsd) {
+  const rows = links.map((href) => href.split("/").slice(-2));
+  let expected = 0;
+  for (let i = 0; i < rows.length; i += 8) {
+    const batch = await Promise.all(rows.slice(i, i + 8).map(([chainId, id]) => readUsd(chainId, id)));
+    expected += batch.reduce((sum, value) => sum + value, 0);
+  }
+  expect(
+    expected > 0 && near(parseAmount(shown), expected),
+    `${label} ${shown} is not the ${formatUsd(expected)} Core REST has for the ${rows.length} rows`,
+  );
+  return formatUsd(expected);
+}
+
+async function checkTotalDeposits(api, vault, shown) {
   expect(shown, "no Total Deposits figure to check");
-  const vault = `/v0/vaults-v1/${chainId}:${address}`;
-  const [root, state] = await Promise.all([coreRest(api, vault), coreRest(api, `${vault}/state`)]);
-  const price = await tokenPrice(api, chainId, root.asset.address);
-  const expected = (Number(state.total_assets) / 10 ** root.asset.decimals) * price;
+  const expected = await vaultDepositsUsd(api, vault);
   const drift = Math.abs(parseAmount(shown) - expected) / expected;
   const evidence = {
     core_rest_total_deposits: formatUsd(expected),
@@ -143,15 +200,19 @@ async function checkRate(metric, native) {
   return `${shown}%`;
 }
 
-// Opens a page whose figures are compared with live reads. Next answers an expired page once more from its
+// Before a page's figures are compared with live reads. Next answers an expired page once more from its
 // cache, however old, while it renders a new one, so wait until the cached copy is current.
-async function openFresh(t, route) {
+async function refreshCached(t, route) {
   const url = `${t.baseUrl}${route}`;
   for (const deadline = Date.now() + STEP_TIMEOUT; Date.now() < deadline; await t.page.waitForTimeout(500)) {
     const response = await t.page.request.get(url, { failOnStatusCode: false });
     if (response.headers()["x-nextjs-cache"] !== "STALE") break;
   }
-  await t.page.goto(url);
+}
+
+async function openFresh(t, route) {
+  await refreshCached(t, route);
+  await t.page.goto(`${t.baseUrl}${route}`);
 }
 
 // Every row link of a table, page by page, then back to the first page.
@@ -347,8 +408,9 @@ async function earnVaultList(t) {
   let links = [];
   await t.step(
     "Open the app root",
-    "/ redirects to /earn and shows the vault table; Total supplied covers the listed deposits",
+    "/ redirects to /earn and shows the vault table; Total supplied is what Core REST has for its vaults",
     async () => {
+      await refreshCached(t, "/earn");
       await page.goto(`${t.baseUrl}/`);
       await page.waitForURL("**/earn");
       await page.getByRole("heading", { level: 1, name: "Earn" }).waitFor();
@@ -366,7 +428,10 @@ async function earnVaultList(t) {
         `Total supplied ${supplied} is less than the ${formatUsd(listed)} the first ${total} rows add up to`,
       );
       links = await allRowLinks(page, rows);
-      return { rows: links.length, total_supplied: supplied, first_page_deposits: formatUsd(listed) };
+      const core_rest_total = await checkTotal("Total supplied", supplied, links, (chainId, address) =>
+        vaultDepositsUsd(t.api, { chainId, address }),
+      );
+      return { rows: links.length, total_supplied: supplied, first_page_deposits: formatUsd(listed), core_rest_total };
     },
   );
   await t.shot("earn-list");
@@ -485,6 +550,89 @@ async function vaultPage(t) {
     return page.url().replace(t.baseUrl, "");
   });
   await t.shot("vault-to-market");
+}
+
+async function vaultV2Page(t) {
+  const { page } = t;
+  const { chainId, address, name } = STEAKHOUSE_HIGH_YIELD_V2;
+  const id = `${chainId}:${address}`;
+  let total = 0;
+  await t.step(
+    "Open a vault V2 page",
+    "/earn/1/<Steakhouse High Yield USDC> shows its header, Total deposits and Net APY, and they match Core REST",
+    async () => {
+      await openFresh(t, `/earn/${chainId}/${address}`);
+      await page.getByRole("heading", { level: 1, name }).waitFor();
+      await waitForText(page.locator("main"), /Chain: Ethereum/);
+      const total_deposits = usd(
+        await waitForText(page.getByRole("button", { name: /^Total deposits/ }).first(), /\$\d/),
+      );
+      const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_HIGH_YIELD_V2, total_deposits);
+      total = parseAmount(total_deposits);
+      const { apy } = await coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`);
+      return {
+        total_deposits,
+        ...evidence,
+        net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
+      };
+    },
+  );
+  await t.shot("vault-v2-metrics");
+  await t.step(
+    "Read the charts and allocation",
+    "Deposits and APY charts render; the Allocation table has one row per adapter with the assets and share Core REST gives it",
+    async () => {
+      await page.getByRole("heading", { name: "Deposits" }).waitFor();
+      await page.getByRole("heading", { name: "APY", exact: true }).waitFor();
+      const charts = await page.getByRole("application").count();
+      expect(charts >= 2, `expected 2 charts, saw ${charts}`);
+      const { allocations } = await coreRest(t.api, `/v0/vaults-v2/${id}/allocations`);
+      const price = await tokenPrice(t.api, chainId, MAINNET_USDC);
+      const expected = allocations.map(({ adapter_kind, caps }) => {
+        const cap = caps.find(({ cap_type }) => cap_type === "adapter");
+        const held = (Number(cap.real_assets ?? cap.allocated_assets) / 1e6) * price;
+        return { market: adapter_kind.startsWith("morpho_market"), usd: held, share: (held / total) * 100 };
+      });
+      // A row has four cells: name, allocation, allocation % and Net APY, one figure in each of the middle two.
+      const table = page.locator("article").filter({ hasText: "Vaults / Markets" });
+      const rows = table.locator(
+        "xpath=.//*[count(*)=4 and count(*[2]//number-flow-react)=1 and count(*[3]//number-flow-react)=1]",
+      );
+      await rows.first().waitFor();
+      const shown = [];
+      for (const row of await rows.all()) {
+        const cell = (at) => row.locator(":scope > *").nth(at);
+        shown.push({
+          name: flat(await cell(0).innerText()),
+          usd: usd(await waitForText(cell(1), /\$\d/)),
+          share: parseAmount(await waitForText(cell(2), /\d%/)),
+        });
+      }
+      const evidence = shown.map((row) => `${row.name} ${row.usd} (${row.share}%)`).join(", ");
+      expect(
+        shown.length === expected.length,
+        `Core REST has ${expected.length} adapters, the table shows ${evidence}`,
+      );
+      // Reallocations move assets between adapters, so the tolerance is a share of the vault.
+      const left = [...shown];
+      for (const adapter of expected) {
+        const at = left.findIndex(
+          (row) =>
+            /^Morpho Market Adapter$/.test(row.name) === adapter.market &&
+            Math.abs(parseAmount(row.usd) - adapter.usd) <= DEPOSITS_TOLERANCE * total &&
+            Math.abs(row.share - adapter.share) <= DEPOSITS_TOLERANCE * 100,
+        );
+        expect(
+          at >= 0,
+          `no row for the ${adapter.market ? "market" : "other"} adapter Core REST gives ${formatUsd(adapter.usd)} (${adapter.share.toFixed(2)}%); the table shows ${evidence}`,
+        );
+        left.splice(at, 1);
+      }
+      return `${charts} charts; ${evidence}`;
+    },
+  );
+  await page.getByText("Vaults / Markets").scrollIntoViewIfNeeded();
+  await t.shot("vault-v2-allocation");
 }
 
 async function connectWatchWallet(t) {
@@ -687,16 +835,21 @@ async function borrowMarkets(t) {
   let links = [];
   await t.step(
     "Open Borrow from the header",
-    "the Borrow nav link shows the market table and a non-zero total",
+    "the Borrow nav link shows the market table; Total borrowed is what Core REST has for its markets",
     async () => {
+      await refreshCached(t, "/borrow");
       await page.goto(`${t.baseUrl}/earn`);
       await page.getByRole("banner").getByRole("link", { name: "Borrow" }).click();
       await page.waitForURL("**/borrow");
       await page.getByRole("heading", { level: 1, name: "Borrow" }).waitFor();
       await rows.first().waitFor();
-      const borrowed = await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), NONZERO_USD);
+      const borrowed = usd(await waitForText(page.getByRole("button", { name: /^Total borrowed/ }), NONZERO_USD));
       links = await allRowLinks(page, rows);
-      return { rows: links.length, total_borrowed: usd(borrowed) };
+      const loanTokens = new Map();
+      const core_rest_total = await checkTotal("Total borrowed", borrowed, links, (chainId, id) =>
+        marketBorrowsUsd(t.api, { chainId, id }, loanTokens),
+      );
+      return { rows: links.length, total_borrowed: borrowed, core_rest_total };
     },
   );
   await t.shot("borrow-list");
@@ -1009,6 +1162,7 @@ async function apiRoutes(t) {
 export const JOURNEYS = {
   "earn-vault-list": { run: earnVaultList },
   "vault-page": { run: vaultPage },
+  "vault-v2-page": { run: vaultV2Page },
   "wallet-connect": { run: walletConnect, wallet: true, needs: NEEDS.walletConnect },
   "vault-deposit": { run: vaultDeposit, wallet: true, needs: NEEDS.deposit },
   "vault-withdraw": { run: vaultWithdraw, wallet: true, needs: NEEDS.withdraw },

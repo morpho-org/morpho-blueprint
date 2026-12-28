@@ -30,7 +30,8 @@ has no journey or a journey has no file.
   (`3,273.88 3,373.88`), so read such a pair one `number-flow-react` element at a time.
 - Check a figure against its source (Core REST or the chain), not only its format: `$0.00` and
   `0.00%` have the right format too. Open the page with `openFresh` first: after a page expires, Next
-  serves the old copy once more, which can be hours old on a reused instance.
+  serves the old copy once more, which can be hours old on a reused instance. For a page reached by a
+  click, call `refreshCached` on its route before the journey starts.
 - Same-origin requests carry `x-vercel-ip-country`, which Vercel's edge adds in production.
   `/_vercel/insights` and `/_vercel/speed-insights` exist only on Vercel; the journeys answer them
   with 204 and list them under `ignored`.
@@ -61,6 +62,7 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 
 - [Earn vault list](./earn-vault-list.md): the landing table, chain filter and opening a vault.
 - [Vault page](./vault-page.md): header, key metrics, charts and the market allocation.
+- [Vault V2 page](./vault-v2-page.md): header, key metrics, charts and the adapter allocation.
 - [Wallet connect](./wallet-connect.md): injected wallet, positions, disconnect and the WalletConnect QR.
 - [Vault deposit](./vault-deposit.md): the Supply form up to the Review dialog and its simulation.
 - [Vault withdraw](./vault-withdraw.md): the Withdraw form up to the Review dialog and its simulation.
@@ -73,4 +75,4 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 
 Not mapped yet: claiming Merkl rewards (the header's sparkles button) needs an address with
 claimable rewards and would end in a signature; the mobile drawers (below the `lg` breakpoint) are
-not driven; the vault V2 page, which has its own content, is not opened (every journey uses a V1 vault).
+not driven; deposit and withdraw run on a V1 vault only.

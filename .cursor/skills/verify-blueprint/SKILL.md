@@ -1,6 +1,6 @@
 ---
 name: verify-blueprint
-description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault page, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
+description: Boot the Morpho Blueprint Next.js app locally and prove its user-facing features work by driving them in a real browser (earn list, vault V1 and V2 pages, wallet connect and WalletConnect QR, deposit and withdraw up to the simulated Review, borrow and market pages, legal pages, theme, 404, API routes). Use before and after any change to this repo, such as a dependency bump, to produce a pass/fail JSON report with screenshots.
 ---
 
 # verify-blueprint
@@ -22,6 +22,11 @@ node $V doctor                     # is this instance worth driving?
 node $V drive-all --label main     # every feature-map entry -> report.json + screenshots
 node $V cleanup                    # stop what launch started; evidence stays
 ```
+
+A proof run needs a fresh launch: run `cleanup`, then `launch` without `--skip-build`, right before
+`drive-all`. A running instance keeps its rendered pages, and when a page starts failing to render,
+Next goes on serving the last good copy, so the page can still pass. A reused instance is fine for
+debugging, not for proof. `doctor` does not check this.
 
 ## Launch
 
@@ -151,6 +156,8 @@ Proof standards:
 - A missing precondition in the environment fails the journey with a `precondition:` reason. A
   watch address without the funds a journey needs makes it `inconclusive`. Never weaken a journey
   to get a pass; fix the environment or record it in the feature's Gotchas.
+- Launch fresh for every proof run (see the top): a pass on a reused instance can come from an old
+  cached page.
 - A run proves the commit in `report.revision` only. If `dirty` is true, it proves uncommitted code.
 - Compare two runs by feature `status` and screenshots; numbers move with live data.
 
@@ -164,7 +171,8 @@ and never touches `runs/`, so the evidence survives. It also leaves `.next` and 
 
 - The skill needs the Preview env. The Development env has no internal API variables, so the app
   falls back to the keyless public API (5,000 requests per hour per IP). A launch plus one
-  `drive-all` used about 765 of them, and on 2026-12-17 the second run of the hour ran out mid-run:
+  `drive-all` used about 765 of them, plus about 320 since the checks on the totals and the vault V2
+  page, and on 2026-12-17 the second run of the hour ran out mid-run:
   wallet-connect failed on a 500 from the positions route, not on the build under test.
 - On Node 26, Playwright 1.56.1 to 1.59.1 hangs while unpacking Chromium; 1.60.0 is the first release that
   installs. This applies to `--playwright-from` installs too.
