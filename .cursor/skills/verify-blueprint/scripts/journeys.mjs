@@ -363,7 +363,7 @@ function expectSameRows(shown, expected) {
 
 // The "Supplied <before> <after>" preview: before is what the address holds on chain, after differs by the
 // typed amount. Each figure is read from its own element: joined in one text, "3,273.88 3,373.88" loses its space.
-async function checkPositionPreview(panel, held, change) {
+async function checkPositionPreview(panel, held, change, slack = 0.01) {
   const figures = panel.getByText("Supplied", { exact: true }).locator("xpath=..").locator("number-flow-react");
   // Cents throughout: every holder stays below 9,999, where the app starts to round. The app's position comes
   // from Core REST, so it can trail the chain by a few cents of interest.
@@ -372,7 +372,7 @@ async function checkPositionPreview(panel, held, change) {
     const texts = await Promise.all((await figures.all()).map((figure) => figure.ariaSnapshot().catch(() => "")));
     shown = texts.map((text) => parseAmount(flat(text)));
     const [before, after] = shown;
-    if (shown.length === 2 && Math.abs(before - held) <= 0.05 && Math.abs(after - before - change) <= 0.01 + 1e-6)
+    if (shown.length === 2 && Math.abs(before - held) <= 0.05 && Math.abs(after - before - change) <= slack + 1e-6)
       return { supplied_before: before, supplied_after: after };
   }
   throw new Error(
@@ -1063,7 +1063,8 @@ const vaultV2Actions = (vault) => async (t) => {
   await t.step("Choose Max", "Max fills in the whole position", async () => {
     await withdraw.getByRole("button", { name: "Max" }).click();
     await withdraw.getByRole("button", { name: "Review" }).waitFor();
-    return checkPositionPreview(withdraw, t.watch.held, -t.watch.held);
+    // The drop is the position as Core REST has it, which can trail the chain by a few cents of interest.
+    return checkPositionPreview(withdraw, t.watch.held, -t.watch.held, 0.05);
   });
   await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", label: "max withdraw", held: t.watch.held });
 };
@@ -1393,7 +1394,7 @@ async function apiRoutes(t) {
       const text = await response.text();
       results.push({ method, route, status: response.status(), body: text.slice(0, 140) });
       expect(response.status() === expectStatus, `status ${response.status()}: ${text.slice(0, 160)}`);
-      const detail = check ? check(text) : null;
+      const detail = check ? await check(text) : null;
       return `${response.status()} ${detail ?? text.slice(0, 100)}`;
     });
   };
@@ -1457,17 +1458,24 @@ async function apiRoutes(t) {
       `/v1/vaults-v2/${STEAKHOUSE_HIGH_YIELD_V2.chainId}:${STEAKHOUSE_HIGH_YIELD_V2.address}/state`,
     ],
   ]) {
-    const { withdrawable_assets, total_assets } = await coreRest(t.api, state);
-    await call(name, "GET", `/api/vault/${vault.chainId}/${vault.address}/withdrawable-assets`, {
+    const route = `/api/vault/${vault.chainId}/${vault.address}/withdrawable-assets`;
+    await call(name, "GET", route, {
       expectStatus: 200,
-      check: (text) => {
-        const { withdrawableAssets } = JSON.parse(text);
-        // Withdrawals and borrows move it between the two reads by a share of the vault.
+      check: async (text) => {
+        let { withdrawableAssets } = JSON.parse(text);
+        let { withdrawable_assets } = await coreRest(t.api, state);
+        const first = withdrawableAssets;
+        // A large withdrawal or borrow between the two reads moves it, so read both once more.
+        const moved = !near(Number(withdrawableAssets), Number(withdrawable_assets));
+        if (moved) {
+          ({ withdrawableAssets } = await (await page.request.get(`${t.baseUrl}${route}`)).json());
+          ({ withdrawable_assets } = await coreRest(t.api, state));
+        }
         expect(
-          Math.abs(Number(withdrawableAssets) - Number(withdrawable_assets)) <= DEPOSITS_TOLERANCE * total_assets,
-          `${withdrawableAssets} is not Core REST's withdrawable_assets (${withdrawable_assets})`,
+          near(Number(withdrawableAssets), Number(withdrawable_assets)),
+          `${withdrawableAssets} is not Core REST's withdrawable_assets (${withdrawable_assets}), on two reads`,
         );
-        return `${withdrawableAssets}, Core REST ${withdrawable_assets}`;
+        return `${withdrawableAssets}, Core REST ${withdrawable_assets}${moved ? ` (${first} on the first read)` : ""}`;
       },
     });
   }
