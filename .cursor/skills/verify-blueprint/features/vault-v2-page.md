@@ -7,7 +7,7 @@ than a V1 page, so a V1 pass says nothing about it.
 ## Sub-features
 
 - `vault-v2-header` shows the name, chain and curator.
-- `vault-v2-metrics` shows Total deposits and Net APY (1d).
+- `vault-v2-metrics` shows Total deposits, Available liquidity and Net APY (1d).
 - `vault-v2-charts` draws the Deposits and APY charts.
 - `vault-v2-allocation` lists the adapters with their allocation in dollars and percent.
 
@@ -26,8 +26,10 @@ Preconditions:
 
 - **Open.** Open the vault URL. The heading reads `Steakhouse High Yield USDC` and the page shows
   `Chain: Ethereum`. The step fails when `Total deposits` is more than 1% off Core REST's
-  `/v1/vaults-v2/.../state` `total_assets` times the asset's price, or `Net APY (1d)` more than 0.1
-  point off the one-day average (with Merkl rewards, only when it is zero).
+  `/v1/vaults-v2/.../state` `total_assets` times the asset's price, `Available liquidity`
+  is off its `withdrawable_assets` times the price by more than 1% of the total deposits, or
+  `Net APY (1d)` is more than 0.1 point off the one-day average (with Merkl rewards, only when it is
+  zero).
 - **Charts and allocation.** The `Deposits` and `APY` headings each have a chart (`application`
   role). The `Allocation` table has exactly one row per adapter in Core REST's `/allocations`, each with
   the adapter's `real_assets` in dollars and its share of the total, within 1% of the vault's deposits.
@@ -36,9 +38,6 @@ Preconditions:
 
 ## Gotchas
 
-- `Available liquidity` is not checked. On a vault V2 the app shows the total deposits there
-  (`extractVaultLiquidity`), not Core REST's `withdrawable_assets`, so a check against the source would
-  fail today. Add one when the app reads `withdrawable_assets`.
 - The chart headlines, the fees and the roles are not checked against their source.
 - The page's Total deposits is the sum of the adapters' `real_assets` and the idle assets, not
   `total_assets` itself; the two agree to well under 1%.
