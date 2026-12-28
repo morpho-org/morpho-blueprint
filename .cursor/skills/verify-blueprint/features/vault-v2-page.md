@@ -42,6 +42,9 @@ Preconditions:
 
 ## Gotchas
 
+- Available liquidity can move by millions while the page is cached. When it differs from Core REST, the
+  step reloads the page for up to 7 minutes and fails only if they still differ, so a wrong figure takes
+  that long to fail.
 - The curves and the roles are not checked against their source.
 - This vault has no management fee, so a wrong scale on that fee would still show `0.00%` and pass.
 - A missing heading, metric or table fails with its name, such as `the page shows no "Deposits" heading`.
