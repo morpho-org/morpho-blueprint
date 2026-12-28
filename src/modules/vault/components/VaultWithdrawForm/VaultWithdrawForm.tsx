@@ -21,11 +21,19 @@ interface VaultWithdrawFormProps {
 
 export const VaultWithdrawForm = forwardRef<{ reset: () => void }, VaultWithdrawFormProps>(
   ({ vault, onSuccessfulActionSimulation }, ref) => {
-    const { form, handleSubmit, position, isPositionLoading, derivedFormValues, submitErrorMsg, nativeAssetSymbol } =
-      useVaultWithdrawForm({
-        vault,
-        onSuccessfulActionSimulation,
-      });
+    const {
+      form,
+      handleSubmit,
+      maxWithdrawAmount,
+      isMaxFullWithdraw,
+      isPositionLoading,
+      derivedFormValues,
+      submitErrorMsg,
+      nativeAssetSymbol,
+    } = useVaultWithdrawForm({
+      vault,
+      onSuccessfulActionSimulation,
+    });
 
     // Expose reset method to parent
     useImperativeHandle(ref, () => ({
@@ -46,9 +54,9 @@ export const VaultWithdrawForm = forwardRef<{ reset: () => void }, VaultWithdraw
                   header={`Withdraw ${vault.asset.symbol}`}
                   chain={vault.chain}
                   asset={vault.asset}
-                  maxValue={position ? BigInt(position.assets.raw) : undefined}
+                  maxValue={maxWithdrawAmount}
                   setIsMax={(isMax) => {
-                    form.setValue("isMaxWithdraw", isMax);
+                    form.setValue("isMaxWithdraw", isMax && isMaxFullWithdraw);
                   }}
                 />
                 {isVaultUnderlyingAssetWrappedNativeAsset(vault) && (

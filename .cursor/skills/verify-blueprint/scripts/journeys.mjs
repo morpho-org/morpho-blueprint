@@ -1415,6 +1415,29 @@ async function apiRoutes(t) {
     expectStatus: 200,
     check: (text) => `chains ${Object.keys(JSON.parse(text)).join(",")}`,
   });
+  // The withdraw form sets no limit when this route fails, so only this step notices.
+  for (const [name, vault, state] of [
+    ["Withdrawable assets (V1)", STEAKHOUSE_USDC, `${VAULT}/state`],
+    [
+      "Withdrawable assets (V2)",
+      STEAKHOUSE_HIGH_YIELD_V2,
+      `/v1/vaults-v2/${STEAKHOUSE_HIGH_YIELD_V2.chainId}:${STEAKHOUSE_HIGH_YIELD_V2.address}/state`,
+    ],
+  ]) {
+    const { withdrawable_assets, total_assets } = await coreRest(t.api, state);
+    await call(name, "GET", `/api/vault/${vault.chainId}/${vault.address}/withdrawable-assets`, {
+      expectStatus: 200,
+      check: (text) => {
+        const { withdrawableAssets } = JSON.parse(text);
+        // Withdrawals and borrows move it between the two reads by a share of the vault.
+        expect(
+          Math.abs(Number(withdrawableAssets) - Number(withdrawable_assets)) <= DEPOSITS_TOLERANCE * total_assets,
+          `${withdrawableAssets} is not Core REST's withdrawable_assets (${withdrawable_assets})`,
+        );
+        return `${withdrawableAssets}, Core REST ${withdrawable_assets}`;
+      },
+    });
+  }
   const ofacLogFrom = serverLogSize(t.logFile);
   await call("OFAC screening", "GET", `${account}/is-ofac-sanctioned`, {
     expectStatus: 200,
