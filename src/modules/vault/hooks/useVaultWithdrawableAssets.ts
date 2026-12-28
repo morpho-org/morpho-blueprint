@@ -18,6 +18,7 @@ export function useVaultWithdrawableAssets(chainId: SupportedChainId, vaultAddre
         suppressFailureEvent: true,
       }),
     staleTime: 0,
+    gcTime: 0, // A reopened form starts without a figure, not with its last one
     refetchInterval: REFETCH_INTERVAL_MS,
   });
   return data && !isError ? BigInt(data.withdrawableAssets) : undefined;

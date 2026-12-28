@@ -49,6 +49,8 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
     positionAssets !== undefined && withdrawableAssets !== undefined
       ? MathLib.min(positionAssets, withdrawableAssets)
       : positionAssets;
+  // Max redeems every share, which reverts when the vault can only pay out part of the position.
+  const isMaxFullWithdraw = maxWithdrawAmount === positionAssets;
 
   const formSchema = useMemo(() => {
     return createVaultWithdrawFormSchema(vault.asset.decimals, positionAssets, withdrawableAssets);
@@ -84,7 +86,7 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
           client: publicClient,
           vaultAddress: getAddress(vault.vaultAddress),
           accountAddress: address,
-          withdrawAmount: isMaxWithdraw ? maxUint256 : withdrawAmount,
+          withdrawAmount: isMaxWithdraw && isMaxFullWithdraw ? maxUint256 : withdrawAmount,
           unwrapNativeAssets,
         }),
       );
@@ -95,7 +97,7 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
         onSuccessfulActionSimulation(action);
       }
     },
-    [address, setConnectKitOpen, publicClient, vault, onSuccessfulActionSimulation],
+    [address, setConnectKitOpen, publicClient, vault, isMaxFullWithdraw, onSuccessfulActionSimulation],
   );
 
   const derivedFormValues = useDerivedFormValues({ vault, position, form });
@@ -120,8 +122,7 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
     derivedFormValues,
     handleSubmit,
     maxWithdrawAmount,
-    // Max redeems every share, which reverts when the vault can only pay out part of the position.
-    isMaxFullWithdraw: maxWithdrawAmount === positionAssets,
+    isMaxFullWithdraw,
     isPositionLoading,
     submitErrorMsg,
     nativeAssetSymbol: publicClient?.chain.nativeCurrency.symbol ?? "native assets",
