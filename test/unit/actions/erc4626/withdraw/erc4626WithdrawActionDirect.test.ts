@@ -1,3 +1,4 @@
+import { parseUnits, zeroAddress } from "viem";
 import { describe, expect } from "vitest";
 
 import { erc4626WithdrawActionDirect } from "@/actions/erc4626/withdraw/erc4626WithdrawActionDirect";
@@ -21,6 +22,18 @@ describe("erc4626WithdrawActionDirect", () => {
   });
 
   describe("sad path", () => {
+    test("throws when vault address is zero", async ({ client }) => {
+      await expect(
+        erc4626WithdrawActionDirect({
+          client,
+          vaultAddress: zeroAddress,
+          accountAddress: client.account.address,
+          withdrawAmount: parseUnits("10", 6),
+          unwrapNativeAssets: false,
+        }),
+      ).rejects.toThrow("Invalid input: Account and vault addresses must be distinct and non-zero.");
+    });
+
     failureTestCases.map((testCase) => {
       test(testCase.name, async ({ client }) => {
         await expect(

@@ -1,6 +1,6 @@
 import { getChainAddress } from "@morpho-org/blue-sdk";
 import { metaMorphoAbi } from "@morpho-org/blue-sdk-viem";
-import { maxUint256, parseEther, parseUnits } from "viem";
+import { maxUint256, parseEther, parseUnits, zeroAddress } from "viem";
 import { beforeAll, describe, expect } from "vitest";
 import { erc4626WithdrawViaMorphoSdkAction } from "@/actions/erc4626/withdraw/erc4626WithdrawViaMorphoSdkAction";
 import { test } from "../../../../config";
@@ -75,6 +75,18 @@ describe("erc4626WithdrawViaMorphoSdkAction", () => {
   });
 
   describe("sad path", () => {
+    test("throws when vault address is zero", async ({ client }) => {
+      await expect(
+        erc4626WithdrawViaMorphoSdkAction({
+          client,
+          vaultAddress: zeroAddress,
+          accountAddress: client.account.address,
+          withdrawAmount: parseUnits("10", 6),
+          unwrapNativeAssets: false,
+        }),
+      ).rejects.toThrow("Invalid input: Account and vault addresses must be distinct and non-zero.");
+    });
+
     failureTestCases.map((testCase) => {
       test(testCase.name, async ({ client }) => {
         const vaultBundlesV1 = getChainAddress(client.chain.id, "bundles.vaultBundlesV1");
