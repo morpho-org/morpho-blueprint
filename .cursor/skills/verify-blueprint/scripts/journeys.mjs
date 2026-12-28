@@ -169,6 +169,18 @@ async function checkTotal(label, shown, links, readUsd) {
   return formatUsd(expected);
 }
 
+// Available liquidity on a page of a USDC vault against the withdrawable_assets of its Core REST /state.
+async function checkLiquidity(page, state, price, deposits) {
+  const shown = usd(await waitForText(page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
+  const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
+  // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
+  expect(
+    Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * deposits,
+    `Available liquidity ${shown} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)})`,
+  );
+  return shown;
+}
+
 async function checkTotalDeposits(api, vault, shown) {
   expect(shown, "no Total Deposits figure to check");
   const expected = await vaultDepositsUsd(api, vault);
@@ -485,17 +497,10 @@ async function vaultPage(t) {
         coreRest(t.api, `${VAULT}/apy-averages?lookback=one_day`),
         tokenPrice(t.api, STEAKHOUSE_USDC.chainId, MAINNET_USDC),
       ]);
-      const liquidity = usd(await waitForText(page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
-      const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
-      // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
-      expect(
-        Math.abs(parseAmount(liquidity) - withdrawable) <= DEPOSITS_TOLERANCE * parseAmount(total_deposits),
-        `Available liquidity ${liquidity} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)})`,
-      );
       return {
         total_deposits,
         ...evidence,
-        available_liquidity: liquidity,
+        available_liquidity: await checkLiquidity(page, state, price, parseAmount(total_deposits)),
         net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
       };
     },
@@ -559,7 +564,7 @@ async function vaultV2Page(t) {
   let total = 0;
   await t.step(
     "Open a vault V2 page",
-    "/earn/1/<Steakhouse High Yield USDC> shows its header, Total deposits and Net APY, and they match Core REST",
+    "/earn/1/<Steakhouse High Yield USDC> shows its header, Total deposits, Available liquidity and Net APY, and they match Core REST",
     async () => {
       await openFresh(t, `/earn/${chainId}/${address}`);
       await page.getByRole("heading", { level: 1, name }).waitFor();
@@ -569,10 +574,15 @@ async function vaultV2Page(t) {
       );
       const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_HIGH_YIELD_V2, total_deposits);
       total = parseAmount(total_deposits);
-      const { apy } = await coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`);
+      const [state, { apy }, price] = await Promise.all([
+        coreRest(t.api, `/v1/vaults-v2/${id}/state`),
+        coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`),
+        tokenPrice(t.api, chainId, MAINNET_USDC),
+      ]);
       return {
         total_deposits,
         ...evidence,
+        available_liquidity: await checkLiquidity(page, state, price, total),
         net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
       };
     },

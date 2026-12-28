@@ -49,7 +49,7 @@ interface RestVaultV2Root {
 }
 
 interface RestVaultV2State {
-  data: { total_assets: string; idle_assets: string };
+  data: { total_assets: string; idle_assets: string; withdrawable_assets: string };
 }
 
 /** `/v0/vaults-v1/{vault}`. Core REST serves the asset's name, symbol and decimals as nullable. */
