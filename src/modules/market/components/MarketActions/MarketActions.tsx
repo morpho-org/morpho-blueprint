@@ -102,7 +102,7 @@ function MarketActionsMobile({ market, hasBorrowPosition }: { hasBorrowPosition:
           </Button>
         </DrawerTrigger>
         <DrawerContent className="flex flex-col gap-6">
-          <DrawerTitle>Supply</DrawerTitle>
+          <DrawerTitle>Borrow</DrawerTitle>
           <MarketSupplyCollateralAndBorrow
             market={market}
             onFlowClosed={(success) => {
