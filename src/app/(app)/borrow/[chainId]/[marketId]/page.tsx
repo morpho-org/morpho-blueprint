@@ -191,6 +191,7 @@ async function MarketHistoricalLiquidityChartWrapper({ chainId, marketId }: Mark
   }
 
   const collateralPrice = market.collateralAsset.priceUsd ?? 0;
+  const totalCollateral = Number(market.historical.daily.at(-1)?.totalCollateral.formatted);
 
   return (
     <DataChart
@@ -222,10 +223,8 @@ async function MarketHistoricalLiquidityChartWrapper({ chainId, marketId }: Mark
           title: "Collateral",
           description: "Total amount of collateral supplied to the market",
           underlyingAssetSymbol: market.collateralAsset.symbol,
-          underlyingAssetValue: Number(market.totalBorrowed.formatted),
-          usdValue:
-            Number(market.historical.daily[market.historical.daily.length - 1]?.totalCollateral.formatted) *
-            collateralPrice,
+          underlyingAssetValue: totalCollateral,
+          usdValue: totalCollateral * collateralPrice,
         },
       ]}
     />
