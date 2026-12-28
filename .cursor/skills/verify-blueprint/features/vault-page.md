@@ -42,6 +42,9 @@ Preconditions:
 
 ## Gotchas
 
+- Available liquidity can move by millions while the page is cached. When it differs from Core REST, the
+  step reloads the page for up to 7 minutes and fails only if they still differ, so a wrong figure takes
+  that long to fail.
 - Signed-out, the Supply card still renders; deposit is proven in `vault-deposit`.
 - The chart's x axis needs a moment after the click; the step waits for the labels to change, not
   for a fixed time.

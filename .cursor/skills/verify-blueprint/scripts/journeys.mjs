@@ -266,16 +266,29 @@ async function checkTotal(label, shown, links, readUsd) {
   return formatUsd(expected);
 }
 
+// The oldest a page's figure gets: the page is cached for a minute and can be rendered from a Core REST
+// answer up to five minutes old (the root layout's revalidate). The last minute is for rendering.
+const PAGE_MAX_AGE = 7 * 60_000;
+
 // Available liquidity on a page of a USDC vault against the withdrawable_assets of its Core REST /state.
-async function checkLiquidity(page, state, price, deposits) {
-  const shown = usd(await waitForText(page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
-  const withdrawable = (Number(state.withdrawable_assets) / 1e6) * price;
-  // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
-  expect(
-    Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * deposits,
-    `Available liquidity ${shown} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)})`,
-  );
-  return shown;
+// It can move by millions while the page is cached, so a difference counts only once the page has refreshed.
+async function checkLiquidity(t, { chainId, address }, stateRoute) {
+  let first;
+  for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
+    const shown = usd(await waitForText(t.page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
+    const [state, price] = await Promise.all([coreRest(t.api, stateRoute), tokenPrice(t.api, chainId, MAINNET_USDC)]);
+    const toUsd = (assets) => (Number(assets) / 1e6) * price;
+    const withdrawable = toUsd(state.withdrawable_assets);
+    // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
+    if (Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * toUsd(state.total_assets))
+      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    first ??= shown;
+    expect(
+      Date.now() < deadline,
+      `Available liquidity ${shown} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)}), even after the page refreshed`,
+    );
+    await openFresh(t, `/earn/${chainId}/${address}`);
+  }
 }
 
 async function checkTotalDeposits(api, vault, shown) {
@@ -624,18 +637,15 @@ async function vaultPage(t) {
       await openFresh(t, `/earn/${STEAKHOUSE_USDC.chainId}/${STEAKHOUSE_USDC.address}`);
       await page.getByRole("heading", { level: 1, name: STEAKHOUSE_USDC.name }).waitFor();
       await waitForText(main, /Chain: Ethereum/);
+      const available_liquidity = await checkLiquidity(t, STEAKHOUSE_USDC, `${VAULT}/state`);
       const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
       const total_deposits = usd(deposits.replace(/^Total deposits/, ""));
       const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_USDC, total_deposits);
-      const [state, { apy }, price] = await Promise.all([
-        coreRest(t.api, `${VAULT}/state`),
-        coreRest(t.api, `${VAULT}/apy-averages?lookback=one_day`),
-        tokenPrice(t.api, STEAKHOUSE_USDC.chainId, MAINNET_USDC),
-      ]);
+      const { apy } = await coreRest(t.api, `${VAULT}/apy-averages?lookback=one_day`);
       return {
         total_deposits,
         ...evidence,
-        available_liquidity: await checkLiquidity(page, state, price, parseAmount(total_deposits)),
+        available_liquidity,
         net_apy_1d: await checkRate(page.getByRole("button", { name: /^Net APY \(1d\)/ }).first(), apy),
       };
     },
@@ -707,21 +717,18 @@ async function vaultV2Page(t) {
       await openFresh(t, `/earn/${chainId}/${address}`);
       await present(page.getByRole("heading", { level: 1, name }), `"${name}" heading`);
       await waitForText(page.locator("main"), /Chain: Ethereum/);
-      const total_deposits = usd(await waitForText(await metric("Total deposits"), /\$\d/));
       await metric("Available liquidity");
+      const available_liquidity = await checkLiquidity(t, STEAKHOUSE_HIGH_YIELD_V2, `/v1/vaults-v2/${id}/state`);
+      const total_deposits = usd(await waitForText(await metric("Total deposits"), /\$\d/));
       const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_HIGH_YIELD_V2, total_deposits);
       total = parseAmount(total_deposits);
-      const [state, { apy }, price] = await Promise.all([
-        coreRest(t.api, `/v1/vaults-v2/${id}/state`),
-        coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`),
-        tokenPrice(t.api, chainId, MAINNET_USDC),
-      ]);
+      const { apy } = await coreRest(t.api, `/v1/vaults-v2/${id}/apy-averages?lookback=one_day`);
       const net_apy_1d = await checkRate(await metric("Net APY (1d)"), apy);
       netApy = Number.parseFloat(net_apy_1d);
       return {
         total_deposits,
         ...evidence,
-        available_liquidity: await checkLiquidity(page, state, price, total),
+        available_liquidity,
         net_apy_1d,
       };
     },
