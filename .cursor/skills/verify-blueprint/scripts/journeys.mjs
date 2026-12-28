@@ -1,6 +1,7 @@
 // Journeys for every feature-map entry in ../features/. Each journey drives the app the way a user
 // does and records each action with the state it produced. A journey fails on its first unmet
 // expectation, on an uncaught page error, on the app's error boundary or on a same-origin 5xx.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -1186,6 +1187,61 @@ async function marketPage(t) {
   await t.shot("market-page");
 }
 
+// Below 1080px the action card becomes two buttons, each opening a drawer. Repay is enabled only
+// for a wallet with a position in the market, so the watch wallet here is one of the market's borrowers.
+async function marketDrawers(t) {
+  const { page } = t;
+  let market;
+  let borrower;
+  await t.step("Pick a market and a borrower", "a market listed on /borrow has a borrower on Core REST", async () => {
+    await page.goto(`${t.baseUrl}/borrow`);
+    const rows = page.locator('main article a[href^="/borrow/"]');
+    await rows.first().waitFor();
+    const links = await rows.evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
+    for (market of links) {
+      const [chainId, id] = market.split("/").slice(-2);
+      const positions = await coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/borrow-positions?limit=1`);
+      borrower = positions[0]?.borrower_address;
+      if (borrower) return `${borrower} borrows on ${market}`;
+    }
+    throw new JourneyInconclusive(`no borrower on Core REST in the ${links.length} markets on the first page`);
+  });
+  await t.step("Connect on a phone", "at 390x844, the market page connects the borrower", async () => {
+    const config = {
+      address: borrower,
+      chainId: Number(market.split("/")[2]),
+      chainIds: CHAIN_IDS,
+      name: WALLET_NAME,
+    };
+    await page.addInitScript(`window.__VERIFY_WALLET_CONFIG__ = ${JSON.stringify(config)};`);
+    await page.addInitScript({ path: path.join(SCRIPTS, "watch-wallet.js") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openFresh(t, market);
+    await connectWatchWallet({ ...t, watch: { address: borrower } });
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    return `connected as ${short(borrower)}`;
+  });
+  for (const action of ["Borrow", "Repay"]) {
+    await t.step(`Open the ${action} drawer`, `${action} opens a drawer titled ${action}`, async () => {
+      await page.getByRole("main").getByRole("button", { name: action, exact: true }).click();
+      const drawer = page.getByRole("dialog");
+      const title = flat(await drawer.getByRole("heading").first().innerText());
+      expect(title === action, `the ${action} drawer is titled "${title}"`);
+      return `titled ${title}`;
+    });
+    await t.shot(`${action.toLowerCase()}-drawer`);
+    await t.step(`Close the ${action} drawer`, "Close hides the drawer", async () => {
+      await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    });
+  }
+  await t.step("Leave without signing", "no signing request reached the wallet", async () => {
+    const signing = await t.signingAttempts();
+    expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
+    return `wallet requests: ${[...new Set((await t.walletLog()).map((entry) => entry.method))].join(", ")}`;
+  });
+}
+
 async function legalPages(t) {
   const { page } = t;
   for (const [link, heading, url] of [
@@ -1250,6 +1306,31 @@ async function notFound(t) {
     return "HTTP 404, Page not found";
   });
   await t.shot("not-found");
+  await t.step(
+    "Open bad market URLs",
+    "an unknown market and malformed market URLs each answer 404 with Page not found",
+    async () => {
+      // A new id on every run: Next caches rendered pages by URL, so a fixed one could answer from an older render.
+      const id = `0x${randomBytes(32).toString("hex")}`;
+      const urls = {
+        "unknown market": `/borrow/1/${id}`,
+        "market id too short": `/borrow/1/${id.slice(0, 20)}`,
+        "market id too long": `/borrow/1/${id}ab`,
+        "unsupported chain": `/borrow/999999/${id}`,
+        "chain not a number": `/borrow/abc/${id}`,
+      };
+      const wrong = [];
+      for (const [label, url] of Object.entries(urls)) {
+        const status = (await page.goto(`${t.baseUrl}${url}`)).status();
+        const title = page.getByRole("heading", { level: 1 }).first();
+        const heading = flat(await title.innerText({ timeout: 10_000 }).catch(() => "no heading"));
+        if (status !== 404 || heading !== "Page not found") wrong.push(`${label}: ${status} "${heading}"`);
+      }
+      expect(wrong.length === 0, wrong.join("; "));
+      return `HTTP 404, Page not found for: ${Object.keys(urls).join(", ")}`;
+    },
+  );
+  await t.shot("bad-market-url");
   await t.step("Return Home", "the button lands on /earn", async () => {
     await page.getByRole("link", { name: "Return Home" }).click();
     await page.waitForURL("**/earn");
@@ -1415,6 +1496,7 @@ export const JOURNEYS = {
   "vault-v2-actions-base": { run: vaultV2Actions(GAUNTLET_FRONTIER_V2), wallet: true, holderOf: GAUNTLET_FRONTIER_V2 },
   "borrow-markets": { run: borrowMarkets },
   "market-page": { run: marketPage },
+  "market-drawers": { run: marketDrawers },
   "legal-pages": { run: legalPages },
   "theme-toggle": { run: themeToggle },
   "not-found": { run: notFound },
