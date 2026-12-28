@@ -1121,7 +1121,7 @@ async function marketDrawers(t) {
       const [chainId, id] = market.split("/").slice(-2);
       const positions = await coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/borrow-positions?limit=1`);
       borrower = positions[0]?.borrower_address;
-      if (borrower) return `${short(borrower)} borrows on ${market}`;
+      if (borrower) return `${borrower} borrows on ${market}`;
     }
     throw new JourneyInconclusive(`no borrower on Core REST in the ${links.length} markets on the first page`);
   });
@@ -1154,8 +1154,11 @@ async function marketDrawers(t) {
       await page.getByRole("dialog").waitFor({ state: "hidden" });
     });
   }
-  const signing = await t.signingAttempts();
-  expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
+  await t.step("Leave without signing", "no signing request reached the wallet", async () => {
+    const signing = await t.signingAttempts();
+    expect(signing.length === 0, `the wallet was asked to sign: ${signing.join(", ")}`);
+    return `wallet requests: ${[...new Set((await t.walletLog()).map((entry) => entry.method))].join(", ")}`;
+  });
 }
 
 async function legalPages(t) {
@@ -1238,7 +1241,8 @@ async function notFound(t) {
       const wrong = [];
       for (const [label, url] of Object.entries(urls)) {
         const status = (await page.goto(`${t.baseUrl}${url}`)).status();
-        const heading = flat(await page.getByRole("heading", { level: 1 }).first().innerText());
+        const title = page.getByRole("heading", { level: 1 }).first();
+        const heading = flat(await title.innerText({ timeout: 10_000 }).catch(() => "no heading"));
         if (status !== 404 || heading !== "Page not found") wrong.push(`${label}: ${status} "${heading}"`);
       }
       expect(wrong.length === 0, wrong.join("; "));
