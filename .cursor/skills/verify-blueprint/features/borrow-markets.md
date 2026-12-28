@@ -21,9 +21,10 @@ Preconditions:
 - `doctor` passes.
 
 - **Open.** On `/earn`, choose the header's `Borrow` link. The URL is `/borrow`, the `Borrow`
-  heading shows, the table has market links and `Total borrowed` shows a dollar amount.
+  heading shows, the table has market links and `Total borrowed` shows a non-zero dollar amount.
 - **Chain filter.** Choose `All Chains`, then `Base`, then press Escape. The URL gains
-  `chains=Base`, the table shrinks, and every row links to `/borrow/8453/...`.
+  `chains=Base`, every row links to `/borrow/8453/...`, and the rows, over all pages, are exactly the
+  Base rows of the unfiltered table.
 - **Proof.** Screenshots `01-borrow-list.png`, `02-borrow-filtered-base.png`.
 
 ## Gotchas

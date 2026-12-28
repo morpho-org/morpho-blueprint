@@ -26,7 +26,10 @@ has no journey or a journey has no file.
 - Prefer ARIA roles and accessible names (`getByRole("button", { name: "Review" })`) over CSS. The
   table rows have no row role; they are `main article a[href^="/earn/"]` and `a[href^="/borrow/"]`.
 - Numbers render digit by digit (NumberFlow), so `$52.36M` reads `$ 5 2 . 3 6 M` in text and ARIA.
-  Assertions collapse the spaces first.
+  Assertions collapse the spaces first. That also joins two neighbouring numbers without a suffix
+  (`3,273.88 3,373.88`), so read such a pair one `number-flow-react` element at a time.
+- Check a figure against its source (Core REST or the chain), not only its format: `$0.00` and
+  `0.00%` have the right format too.
 - Same-origin requests carry `x-vercel-ip-country`, which Vercel's edge adds in production.
   `/_vercel/insights` and `/_vercel/speed-insights` exist only on Vercel; the journeys answer them
   with 204 and list them under `ignored`.
@@ -69,4 +72,4 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 
 Not mapped yet: claiming Merkl rewards (the header's sparkles button) needs an address with
 claimable rewards and would end in a signature; the mobile drawers (below the `lg` breakpoint) are
-not driven.
+not driven; the vault V2 page, which has its own content, is not opened (every journey uses a V1 vault).

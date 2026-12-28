@@ -21,14 +21,16 @@ Review dialog with the summary and a Supply button that would start signing.
 Preconditions:
 
 - `doctor` passes, including `rpc-batch-base`.
-- The watch address is an EOA holding at least 100 USDC and 0.001 ETH on Base, read on chain
+- The watch address is an EOA holding at least 100 USDC and 0.001 ETH on Base, and less than
+  1,000,000 USDC in `Spark USDC Vault`, read on chain
   before the journey connects; otherwise the journey is `inconclusive`. The journey uses
   `Spark USDC Vault` (`/earn/8453/0x7BfA7C4f149E7415b73bdeDfe609237e29CBF34A`).
 
 - **Connect.** Open the vault and connect `Verify Watch Wallet`. The Supply panel shows
-  `Available: <balance>` of at least 100; less fails, since the address holds at least 100 on chain.
+  `Available: <balance>`, within 1% of the USDC the address holds on chain.
 - **Amount.** Type `100` into `Supply USDC`. The button changes from `Enter an amount` to
-  `Review` and the panel shows `Supplied <before> <after>`.
+  `Review` and the panel shows `Supplied <before> <after>`: before is the Spark position read on
+  chain, after is 100 higher.
 - **Review.** Choose `Review`; the button reads `Simulating`. A dialog named `Review` shows
   `Supply USDC 100.00` and a `Supply` button.
 - **No signing.** Press Escape. The dialog closes; the wallet log has no signing request.

@@ -23,8 +23,10 @@ Preconditions:
 - `doctor` passes.
 
 - **Open.** On `/borrow`, choose the first row. The URL is `/borrow/<chainId>/<64-hex id>`.
-- **Read.** `Total Supply` shows a dollar amount, `Net Rate (1d)` a percentage,
-  `Interest Rate Model` and `LLTV <n>%` render, and `Vault Allocation` shows.
+- **Read.** Four figures match Core REST's reads of the same market: `Total Supply` within 1%,
+  `Available to Borrow` between the market's own liquidity and that plus what the Public Allocator
+  can move in, `Net Rate (1d)` within 0.1 point of the 24h borrow average, and `LLTV`.
+  `Interest Rate Model` and `Vault Allocation` show.
 - **Form.** The `Borrow` tab panel has at least two inputs (collateral and borrow).
 - **Proof.** Screenshot `01-market-page.png`.
 
@@ -32,4 +34,6 @@ Preconditions:
 
 - The first row is whichever market sorts first today; the journey asserts structure, not a
   specific market.
+- When the market has Merkl rewards (a sparkles icon beside the rate), the shown rate includes them
+  and Core REST does not, so the journey only checks that it is not zero.
 - Borrowing up to Review needs a wallet holding the market's collateral and is not driven yet.

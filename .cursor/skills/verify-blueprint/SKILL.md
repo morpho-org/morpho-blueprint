@@ -96,11 +96,12 @@ code, USDC, ETH and Spark USDC position (shares, then `convertToAssets`) through
 | Journey | Needs on Base |
 | --- | --- |
 | `wallet-connect` | an EOA with 0.01 USDC in Spark |
-| `vault-deposit` | an EOA with 100 USDC and 0.001 ETH |
-| `vault-withdraw` | an EOA with 50 USDC in Spark and 0.001 ETH |
+| `vault-deposit` | an EOA with 100 USDC, 0.001 ETH and less than 1,000,000 USDC in Spark |
+| `vault-withdraw` | an EOA with 50 to 1,000,000 USDC in Spark and 0.001 ETH |
 | `api-routes` | 0.01 USDC in Spark |
 
-When the address falls short, or no depositor qualifies, the journey is `inconclusive` with every
+From a million USDC up, the position preview rounds to 10,000 and would hide the typed amount.
+When the address does not fit, or no depositor qualifies, the journey is `inconclusive` with every
 balance read in its reason: neither a pass nor an app failure. Pass a funded `--watch-address`;
 never lower the amounts. A failing `/api/rpc/8453` read fails the journey, since the wallet reads
 through it too.
