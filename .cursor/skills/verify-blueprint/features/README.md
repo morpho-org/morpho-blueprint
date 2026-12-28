@@ -17,7 +17,8 @@ has no journey or a journey has no file.
   Blueprint API routes on, as on Preview and Production), Merkl, and the RPC URLs from `.env.local`.
 - Wallet journeys use a watch-only injected wallet (`scripts/watch-wallet.js`) for a public address
   that holds Base USDC, Base ETH and a Spark USDC position. `drive-all` picks it from Core REST
-  unless `--watch-address` is given, and records it in the report. Each journey that uses it reads
+  unless `--watch-address` is given, and records it in the report. The vault V2 action journeys each pick a
+  depositor of their own vault instead. Each journey that uses it reads
   its balances on chain before it connects (see the table in `SKILL.md`).
 
 ## Driving conventions
@@ -66,6 +67,8 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 - [Wallet connect](./wallet-connect.md): injected wallet, positions, disconnect and the WalletConnect QR.
 - [Vault deposit](./vault-deposit.md): the Supply form up to the Review dialog and its simulation.
 - [Vault withdraw](./vault-withdraw.md): the Withdraw form up to the Review dialog and its simulation.
+- [Vault V2 actions, Ethereum](./vault-v2-actions-ethereum.md) and [Base](./vault-v2-actions-base.md): supply,
+  partial and max withdraw on each configured vault V2, up to the Review dialog.
 - [Borrow markets](./borrow-markets.md): the Borrow table and its chain filter.
 - [Market page](./market-page.md): a market's metrics, rate model, info and borrow form.
 - [Market drawers](./market-drawers.md): the Borrow and Repay drawers on a phone.
@@ -76,4 +79,4 @@ sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with verify
 
 Not mapped yet: claiming Merkl rewards (the header's sparkles button) needs an address with
 claimable rewards and would end in a signature; the other mobile drawers (below 1080px),
-such as the vault page's, are not driven; deposit and withdraw run on a V1 vault only.
+such as the vault page's, are not driven.

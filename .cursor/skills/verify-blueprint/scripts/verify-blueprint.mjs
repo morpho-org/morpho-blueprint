@@ -331,7 +331,7 @@ async function runDoctor(port, { playwrightFrom } = {}) {
           name: "rpc-batch-mainnet",
           ok: true,
           warning: !ok,
-          detail: ok ? detail : `${detail}; mainnet simulation fails, no journey depends on it`,
+          detail: ok ? detail : `${detail}; the vault-v2-actions-ethereum journey builds its transactions there`,
         });
       }
     }
