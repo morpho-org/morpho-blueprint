@@ -1,6 +1,7 @@
 import { getAddress } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Erc4626VaultProtocol } from "@/config/vault-protocol";
+import { extractVaultLiquidity } from "@/modules/vault/utils/extractVaultLiquidity";
 
 vi.mock("server-only", () => ({}));
 vi.mock("react", async (importOriginal) => ({
@@ -97,7 +98,9 @@ function seedVault({
       management_fee_wad: managementFeeWad,
     },
   });
-  routes.set(`/v1/vaults-v2/1:${VAULT}/state`, { data: { total_assets: "1000000", idle_assets: "500000" } });
+  routes.set(`/v1/vaults-v2/1:${VAULT}/state`, {
+    data: { total_assets: "1000000", idle_assets: "500000", withdrawable_assets: "750000" },
+  });
   // The header APY window (6h).
   routes.set(`/v1/vaults-v2/1:${VAULT}/apy-averages?six_hours`, { data: { apy: 0.05 } });
   routes.set(`/v0/curators/1:${CURATOR}/details`, {
@@ -279,6 +282,14 @@ describe("getVault (Vault V2 details from REST)", () => {
     });
     // The empty market is never read.
     expect(calls.some((call) => call.includes(EMPTY_MARKET))).toBe(false);
+  });
+
+  it("shows the withdrawable assets as available liquidity, not the total deposits", async () => {
+    seedVault();
+    const vault = await loadVault();
+
+    expect(vault.totalAssets.usd).toBe(7);
+    expect(extractVaultLiquidity(vault)).toBe(1.5);
   });
 
   it.each([

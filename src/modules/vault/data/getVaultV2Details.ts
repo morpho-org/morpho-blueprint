@@ -77,6 +77,7 @@ export type VaultV2Details = Pick<
   MorphoVaultV2,
   | "allocations"
   | "totalAssets"
+  | "totalLiquidity"
   | "apyAverages"
   | "curatorAddress"
   | "sentinelAddresses"
@@ -115,14 +116,15 @@ export interface VaultV2DetailsContext {
   /** `/v0/vaults-v2/{vault}` as the summary read it. */
   root: { curator: string | null; performance_fee_wad: string | null; management_fee_wad: string | null };
   /** `/v1/vaults-v2/{vault}/state` as the summary read it. */
-  state: { idle_assets: string };
+  state: { idle_assets: string; withdrawable_assets: string };
 }
 
 /**
  * The vault page's detail fields for a vault V2, from Core REST: fees and roles, the adapter and cap
- * breakdown, and the realized APY averages the chart reference line reads. `null` when REST does not
- * know the vault. The root, state, asset decimals and price come from the caller's summary read
- * (`null` when it has no such vault), awaited only once the other vault-level reads are in.
+ * breakdown, the withdrawable liquidity and the realized APY averages the chart reference line reads.
+ * `null` when REST does not know the vault. The root, state, asset decimals and price come from the
+ * caller's summary read (`null` when it has no such vault), awaited only once the other vault-level
+ * reads are in.
  */
 export async function getVaultV2Details(
   chainId: number,
@@ -243,6 +245,7 @@ export async function getVaultV2Details(
   return {
     allocations: rows,
     totalAssets: toAmountWithPrice(totalRaw, decimals, price),
+    totalLiquidity: { usd: toAmountWithPrice(state.withdrawable_assets, decimals, price).usd },
     apyAverages,
     curatorAddress: toRoleAddress(root.curator) ?? zeroAddress,
     sentinelAddresses: (sentinels?.data ?? []).map((sentinel) => getAddress(sentinel.role_address)),

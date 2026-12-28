@@ -186,6 +186,7 @@ export interface MorphoVaultV1 extends VaultDetailBase {
 
 export interface MorphoVaultV2 extends VaultDetailBase {
   __typename: "MorphoVaultV2";
+  totalLiquidity: { usd: number | null };
   allocations: VaultV2Allocation[];
   curatorAddress: Address;
   sentinelAddresses: Address[];
