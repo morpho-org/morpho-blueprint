@@ -225,17 +225,17 @@ importers:
         specifier: 5.2.2
         version: 5.2.2(react-hook-form@7.81.0(react@19.1.1))
       '@morpho-org/blue-sdk':
-        specifier: 8.0.2
-        version: 8.0.2(@morpho-org/morpho-ts@4.1.0)
+        specifier: 8.8.0
+        version: 8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
       '@morpho-org/blue-sdk-viem':
-        specifier: 7.1.0
-        version: 7.1.0(@morpho-org/blue-sdk@8.0.2(@morpho-org/morpho-ts@4.1.0))(@morpho-org/morpho-ts@4.1.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+        specifier: 7.10.0
+        version: 7.10.0(@morpho-org/blue-sdk@8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)))(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
       '@morpho-org/morpho-sdk':
-        specifier: 9.1.0
-        version: 9.1.0(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+        specifier: 10.13.0
+        version: 10.13.0(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
       '@morpho-org/morpho-ts':
-        specifier: 4.1.0
-        version: 4.1.0
+        specifier: 4.9.0
+        version: 4.9.0
       '@number-flow/react':
         specifier: 0.5.10
         version: 0.5.10(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
@@ -1158,31 +1158,32 @@ packages:
     resolution: {integrity: sha512-w8CVbdkDrVXFJbfBSlDfafDR6BAkpDmv1bC1UJVCoVny5tW2RKAdn9i68Xf7asYT4TnUhl/hN4zfUiKQq9II4g==}
     engines: {node: '>=16.0.0'}
 
-  '@morpho-org/blue-sdk-viem@7.1.0':
-    resolution: {integrity: sha512-TweUOBaWfoEoYkrk15Gninyqq0Cp7ea7ue+sY9ys/6aF3oOKpG4wO/yjbwzuGUXj+J2CoCA18wcyXJKz6mQa2g==}
+  '@morpho-org/blue-sdk-viem@7.10.0':
+    resolution: {integrity: sha512-6HE580QE9uWumqITTgr4fYoxribpwZKsXlsbkXFCiG4tyHpkGs6w9qxnJoS2AHSNTyTyVI7kzWA1n8dwypr4yg==}
     peerDependencies:
-      '@morpho-org/blue-sdk': ^7.0.0 || ^8.0.0
-      '@morpho-org/morpho-ts': ^3.0.0 || ^4.0.0
+      '@morpho-org/blue-sdk': ^8.6.0-0
+      '@morpho-org/morpho-ts': ^4.6.0-0
       viem: 2.54.0
 
-  '@morpho-org/blue-sdk@8.0.2':
-    resolution: {integrity: sha512-FGtihvNbd44BHcmLKVapsc8ym13cyP/JwG3nHXnQNeNa2WPCGuKs/ayu7h63tzJVfHBNm89L6R3cn0FXk5m4hw==}
+  '@morpho-org/blue-sdk@8.8.0':
+    resolution: {integrity: sha512-pXfjAIr6KMwh/CPXvBmoB8jWwyTbNQXgfjOjFxE/1P1sJ/Xxo0Zcs+yf/65JKXMAQxhvaHZ+Jn+Msgo2xgfeOQ==}
     peerDependencies:
-      '@morpho-org/morpho-ts': ^4.0.0
-
-  '@morpho-org/midnight-sdk@2.2.1':
-    resolution: {integrity: sha512-aCYIrEi8GSqCMyWCk+W/rYOiuK4lOHUakLnUtDblQ8DLk35iO0PyZwqsrHrd15HPBdUE7wc3rzMAipLEmD9kWg==}
-    peerDependencies:
-      '@morpho-org/morpho-ts': ^2.8.0 || ^3.0.0 || ^4.0.0
+      '@morpho-org/morpho-ts': ^4.6.0-next.2
       viem: 2.54.0
 
-  '@morpho-org/morpho-sdk@9.1.0':
-    resolution: {integrity: sha512-c3FgQDngD56YCKUyxTjoGbOM/eAKYpBAqfxd4UmIc9jDz5NNLb7W85tm04yHarQmdlo/rx2HRwpTeL1KIt19Jw==}
+  '@morpho-org/midnight-sdk@2.12.1':
+    resolution: {integrity: sha512-3RVTaKfE9kOKUtk1gB9rk9Sk7OBQWWueetUkiuVGhWHCXvRXciS+UNW4c8HtegX+19YBlotFci9P6Ppi6Z2xmQ==}
+    peerDependencies:
+      '@morpho-org/morpho-ts': ^4.6.0-0
+      viem: 2.54.0
+
+  '@morpho-org/morpho-sdk@10.13.0':
+    resolution: {integrity: sha512-oPiNe0Lqoje8/cP2V8EH76QTULHPuKGHswhunycwGT5edkpF26Q00HMRp3Sm+BwtzFxSpTM41I01355HE1esQA==}
     peerDependencies:
       viem: 2.54.0
 
-  '@morpho-org/morpho-ts@4.1.0':
-    resolution: {integrity: sha512-cFUJ0lI9dSzcV+68MzS8+ITsJYCgqURsUPqD5gaAdbQkX1sjotK7WXS+OikG2e87VnmQvr2S7l3Umo7+30s6xA==}
+  '@morpho-org/morpho-ts@4.9.0':
+    resolution: {integrity: sha512-66m4ZMxeH1ui6Ubp8Icdx3Z4VeFG0rQR77ECUD8VNn2ckTZGhu3HBFrrKAGVb3NWnP68/iw7UTBC1TGVQNO/Cw==}
 
   '@morpho-org/test@2.11.0':
     resolution: {integrity: sha512-SQWyBAlqDmt8OkFtK9PDKjD66KGD4s6J7/2HX0DxtnN+bC5jQOlOgTZQWPdx4FQ3OAOE7iJm7JQqlKQHX631ZQ==}
@@ -5789,31 +5790,33 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@morpho-org/blue-sdk-viem@7.1.0(@morpho-org/blue-sdk@8.0.2(@morpho-org/morpho-ts@4.1.0))(@morpho-org/morpho-ts@4.1.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
+  '@morpho-org/blue-sdk-viem@7.10.0(@morpho-org/blue-sdk@8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)))(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
     dependencies:
-      '@morpho-org/blue-sdk': 8.0.2(@morpho-org/morpho-ts@4.1.0)
-      '@morpho-org/morpho-ts': 4.1.0
+      '@morpho-org/blue-sdk': 8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+      '@morpho-org/morpho-ts': 4.9.0
       viem: 2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)
 
-  '@morpho-org/blue-sdk@8.0.2(@morpho-org/morpho-ts@4.1.0)':
+  '@morpho-org/blue-sdk@8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
     dependencies:
-      '@morpho-org/morpho-ts': 4.1.0
+      '@morpho-org/morpho-ts': 4.9.0
       '@noble/hashes': 2.4.0
-
-  '@morpho-org/midnight-sdk@2.2.1(@morpho-org/morpho-ts@4.1.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
-    dependencies:
-      '@morpho-org/morpho-ts': 4.1.0
       viem: 2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)
 
-  '@morpho-org/morpho-sdk@9.1.0(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
+  '@morpho-org/midnight-sdk@2.12.1(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
     dependencies:
-      '@morpho-org/blue-sdk': 8.0.2(@morpho-org/morpho-ts@4.1.0)
-      '@morpho-org/blue-sdk-viem': 7.1.0(@morpho-org/blue-sdk@8.0.2(@morpho-org/morpho-ts@4.1.0))(@morpho-org/morpho-ts@4.1.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
-      '@morpho-org/midnight-sdk': 2.2.1(@morpho-org/morpho-ts@4.1.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
-      '@morpho-org/morpho-ts': 4.1.0
+      '@morpho-org/morpho-ts': 4.9.0
       viem: 2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)
 
-  '@morpho-org/morpho-ts@4.1.0':
+  '@morpho-org/morpho-sdk@10.13.0(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))':
+    dependencies:
+      '@morpho-org/blue-sdk': 8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+      '@morpho-org/blue-sdk-viem': 7.10.0(@morpho-org/blue-sdk@8.8.0(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)))(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+      '@morpho-org/midnight-sdk': 2.12.1(@morpho-org/morpho-ts@4.9.0)(viem@2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6))
+      '@morpho-org/morpho-ts': 4.9.0
+      '@noble/curves': 1.9.1
+      viem: 2.54.0(bufferutil@4.0.9)(typescript@5.9.2)(utf-8-validate@5.0.10)(zod@4.6.6)
+
+  '@morpho-org/morpho-ts@4.9.0':
     dependencies:
       '@noble/hashes': 2.4.0
 

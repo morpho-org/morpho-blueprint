@@ -20,6 +20,11 @@ const STEAKHOUSE_HIGH_YIELD_V2 = {
   address: "0xbeeff2C5bF38f90e3482a8b19F12E5a6D2FCa757",
   name: "Steakhouse High Yield USDC",
 };
+const GAUNTLET_FRONTIER_V2 = {
+  chainId: 8453,
+  address: "0x1deEfABEe758AAbdC29a542B24ca3b75aFD56765",
+  name: "Gauntlet USDC Frontier",
+};
 const VAULT = `/v0/vaults-v1/${STEAKHOUSE_USDC.chainId}:${STEAKHOUSE_USDC.address}`;
 const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -516,6 +521,33 @@ async function checkWatchBalances(t, needs) {
   return balances;
 }
 
+// The V2 journeys act on one vault each, so each needs a holder of that vault, not the Spark one: the first
+// depositor on Core REST that is an EOA holding the USDC the journey types and more than it withdraws. Up to
+// 9,999 the app shows cents; above, it rounds to 10 and would hide a wrong amount.
+const V2_AMOUNT = 10;
+const V2_MAX_HELD = 9900;
+async function resolveV2Holder(baseUrl, api, vault) {
+  const usdc = vault.chainId === 1 ? MAINNET_USDC : BASE_USDC;
+  const positions = await coreRest(api, `/v0/vaults-v2/${vault.chainId}:${vault.address}/positions?limit=1000`);
+  const latest = (method, params) => rpc(baseUrl, vault.chainId, method, [...params, "latest"]);
+  let checked = 0;
+  for (const { user_address: address, assets } of positions) {
+    if (Number(assets) < 2 * V2_AMOUNT * 1e6 || Number(assets) >= V2_MAX_HELD * 1e6) continue;
+    checked++;
+    if ((await latest("eth_getCode", [address])) !== "0x") continue;
+    const holder = address.slice(2).toLowerCase().padStart(64, "0");
+    const balance = async (to) => BigInt(await latest("eth_call", [{ to, data: `0x70a08231${holder}` }]));
+    const wallet = Number(await balance(usdc)) / 1e6;
+    if (wallet < V2_AMOUNT) continue;
+    const shares = (await balance(vault.address)).toString(16).padStart(64, "0");
+    const held = Number(BigInt(await latest("eth_call", [{ to: vault.address, data: `0x07a2d13a${shares}` }]))) / 1e6;
+    if (held >= 2 * V2_AMOUNT && held < V2_MAX_HELD) return { address, chainId: vault.chainId, usdc: wallet, held };
+  }
+  throw new JourneyInconclusive(
+    `none of the ${checked} ${vault.name} depositors checked is an EOA holding ${V2_AMOUNT} USDC and ${2 * V2_AMOUNT} to ${V2_MAX_HELD} USDC in the vault`,
+  );
+}
+
 // ---------- journeys ----------
 
 async function earnVaultList(t) {
@@ -905,10 +937,10 @@ async function openSparkConnected(t) {
   await connectWatchWallet(t);
 }
 
-async function reviewWithoutSigning(t, panel, { verb, amount }) {
+async function reviewWithoutSigning(t, panel, { verb, amount, label = "", held }) {
   const { page } = t;
   await t.step(
-    "Review and simulate",
+    `Review and simulate${label && ` the ${label}`}`,
     "Review runs the simulation and opens the Review dialog without signing",
     async () => {
       await panel.getByRole("button", { name: "Review" }).click();
@@ -917,12 +949,19 @@ async function reviewWithoutSigning(t, panel, { verb, amount }) {
         const message = flat(await panel.innerText()).match(/Review (.+)$/)?.[1];
         throw new Error(message ? `simulation failed in the UI: "${message}"` : error.message);
       });
-      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${amount}\\.00`));
+      const text = await waitForText(dialog, new RegExp(`${verb} USDC ${held ? "[\\d,.]+" : `${amount}\\.00`}`));
+      if (held) {
+        const figure = parseAmount(text.split(`${verb} USDC `)[1]);
+        expect(
+          Math.abs(figure - held) <= 0.02,
+          `the dialog shows ${verb} USDC ${figure}; the address holds ${held.toFixed(2)} on chain`,
+        );
+      }
       await dialog.getByRole("button", { name: verb, exact: true }).waitFor();
       return text.slice(0, 160);
     },
   );
-  await t.shot(`${verb.toLowerCase()}-review`);
+  await t.shot(`${label.replace(/ /g, "-") || verb.toLowerCase()}-review`);
   await t.step("Leave without signing", "close the dialog; no signing request reached the wallet", async () => {
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
@@ -991,6 +1030,48 @@ async function vaultWithdraw(t) {
   await t.shot("withdraw-form");
   await reviewWithoutSigning(t, panel, { verb: "Withdraw", amount: 50 });
 }
+
+// Supply, part and all of a position on a vault V2, each up to the Review dialog. Building the transactions reads
+// every adapter the vault holds, so an adapter the SDK doesn't know fails here while the page still renders.
+const vaultV2Actions = (vault) => async (t) => {
+  const { page } = t;
+  const supply = page.getByRole("tabpanel", { name: "Supply" });
+  const withdraw = page.getByRole("tabpanel", { name: "Withdraw" });
+  await t.step("Connect on the vault page", `open ${vault.name} and connect one of its depositors`, async () => {
+    await page.goto(`${t.baseUrl}/earn/${vault.chainId}/${vault.address}`);
+    await page.getByRole("heading", { level: 1, name: vault.name }).waitFor();
+    await connectWatchWallet(t);
+    await waitForText(supply, /Available: [\d.,]+[KMB]?/);
+    return `${short(t.watch.address)} holds ${t.watch.usdc.toFixed(2)} USDC and ${t.watch.held.toFixed(2)} USDC in the vault`;
+  });
+  await t.step(
+    "Enter a supply amount",
+    `type ${V2_AMOUNT}; the form previews a position that much higher`,
+    async () => {
+      await supply.getByRole("textbox", { name: "Supply USDC" }).fill(String(V2_AMOUNT));
+      await supply.getByRole("button", { name: "Review" }).waitFor();
+      return checkPositionPreview(supply, t.watch.held, V2_AMOUNT);
+    },
+  );
+  await reviewWithoutSigning(t, supply, { verb: "Supply", amount: V2_AMOUNT, label: "supply" });
+  await t.step(
+    "Enter a withdraw amount",
+    `on the Withdraw tab, type ${V2_AMOUNT}; the position goes down by it`,
+    async () => {
+      await page.getByRole("tab", { name: "Withdraw" }).click();
+      await withdraw.getByRole("textbox", { name: "Withdraw USDC" }).fill(String(V2_AMOUNT));
+      await withdraw.getByRole("button", { name: "Review" }).waitFor();
+      return checkPositionPreview(withdraw, t.watch.held, -V2_AMOUNT);
+    },
+  );
+  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", amount: V2_AMOUNT, label: "partial withdraw" });
+  await t.step("Choose Max", "Max fills in the whole position", async () => {
+    await withdraw.getByRole("button", { name: "Max" }).click();
+    await withdraw.getByRole("button", { name: "Review" }).waitFor();
+    return checkPositionPreview(withdraw, t.watch.held, -t.watch.held);
+  });
+  await reviewWithoutSigning(t, withdraw, { verb: "Withdraw", label: "max withdraw", held: t.watch.held });
+};
 
 async function borrowMarkets(t) {
   const { page } = t;
@@ -1414,6 +1495,12 @@ export const JOURNEYS = {
   "wallet-connect": { run: walletConnect, wallet: true, needs: NEEDS.walletConnect },
   "vault-deposit": { run: vaultDeposit, wallet: true, needs: NEEDS.deposit },
   "vault-withdraw": { run: vaultWithdraw, wallet: true, needs: NEEDS.withdraw },
+  "vault-v2-actions-ethereum": {
+    run: vaultV2Actions(STEAKHOUSE_HIGH_YIELD_V2),
+    wallet: true,
+    holderOf: STEAKHOUSE_HIGH_YIELD_V2,
+  },
+  "vault-v2-actions-base": { run: vaultV2Actions(GAUNTLET_FRONTIER_V2), wallet: true, holderOf: GAUNTLET_FRONTIER_V2 },
   "borrow-markets": { run: borrowMarkets },
   "market-page": { run: marketPage },
   "market-drawers": { run: marketDrawers },
@@ -1486,6 +1573,20 @@ export async function runJourneys({
         );
         continue;
       }
+      let journeyWatch = watch;
+      if (journey.holderOf) {
+        try {
+          journeyWatch = await resolveV2Holder(baseUrl, api, journey.holderOf);
+          feature.watchWallet = journeyWatch;
+        } catch (error) {
+          const inconclusive = error instanceof JourneyInconclusive;
+          Object.assign(feature, {
+            status: inconclusive ? "inconclusive" : "fail",
+            reason: `${inconclusive ? "inconclusive" : "no watch address"}: ${error.message}`,
+          });
+          continue;
+        }
+      }
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
       // Vercel's edge adds the visitor's country to each request it forwards; a local server gets
@@ -1503,8 +1604,8 @@ export async function runJourneys({
       );
       if (journey.wallet) {
         const config = {
-          address: watch.address,
-          chainId: SPARK_USDC_BASE.chainId,
+          address: journeyWatch.address,
+          chainId: journeyWatch.chainId ?? SPARK_USDC_BASE.chainId,
           chainIds: CHAIN_IDS,
           name: WALLET_NAME,
         };
@@ -1535,7 +1636,7 @@ export async function runJourneys({
         baseUrl,
         logFile,
         country,
-        watch,
+        watch: journeyWatch,
         api,
         async step(action, expectation, fn) {
           const step = { action, expect: expectation, ok: false, detail: null, ms: 0 };
