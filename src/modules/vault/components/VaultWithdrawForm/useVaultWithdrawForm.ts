@@ -1,4 +1,5 @@
 import { standardSchemaResolver } from "@hookform/resolvers/standard-schema";
+import { MathLib } from "@morpho-org/blue-sdk";
 import { useModal } from "connectkit";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type UseFormReturn, useForm } from "react-hook-form";
@@ -14,6 +15,7 @@ import type { SupportedChainId } from "@/config/types";
 import type { Vault } from "@/modules/vault/data/getVault";
 import type { VaultPosition } from "@/modules/vault/data/getVaultPositions";
 import { useVaultPosition } from "@/modules/vault/hooks/useVaultPositions";
+import { useVaultWithdrawableAssets } from "@/modules/vault/hooks/useVaultWithdrawableAssets";
 import { computeVaultPositionChange } from "@/modules/vault/utils/computeVaultPositionChange";
 import {
   createVaultWithdrawFormSchema,
@@ -37,12 +39,20 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
     getAddress(vault.vaultAddress),
   );
 
+  const withdrawableAssets = useVaultWithdrawableAssets(
+    vault.chain.id as SupportedChainId,
+    getAddress(vault.vaultAddress),
+  );
+
+  const positionAssets = position != null ? BigInt(position.assets.raw) : undefined;
+  const maxWithdrawAmount =
+    positionAssets !== undefined && withdrawableAssets !== undefined
+      ? MathLib.min(positionAssets, withdrawableAssets)
+      : positionAssets;
+
   const formSchema = useMemo(() => {
-    return createVaultWithdrawFormSchema(
-      vault.asset.decimals,
-      position != null ? BigInt(position.assets.raw) : undefined,
-    );
-  }, [vault.asset.decimals, position]);
+    return createVaultWithdrawFormSchema(vault.asset.decimals, positionAssets, withdrawableAssets);
+  }, [vault.asset.decimals, positionAssets, withdrawableAssets]);
 
   const form = useForm<VaultWithdrawFormSchemaInput, undefined, VaultWithdrawFormSchemaOutput>({
     mode: "onChange",
@@ -90,13 +100,13 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
 
   const derivedFormValues = useDerivedFormValues({ vault, position, form });
 
-  // Trigger revalidation on position change
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Allow position to trigger reval
+  // Trigger revalidation on position or liquidity change
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Allow position and liquidity to trigger reval
   useEffect(() => {
     if (form.formState.isDirty) {
       form.trigger();
     }
-  }, [position, form.trigger]);
+  }, [position, withdrawableAssets, form.trigger]);
 
   // Reset isMax when a new account connects
   useEffect(() => {
@@ -109,7 +119,9 @@ export function useVaultWithdrawForm({ vault, onSuccessfulActionSimulation }: Us
     form,
     derivedFormValues,
     handleSubmit,
-    position,
+    maxWithdrawAmount,
+    // Max redeems every share, which reverts when the vault can only pay out part of the position.
+    isMaxFullWithdraw: maxWithdrawAmount === positionAssets,
     isPositionLoading,
     submitErrorMsg,
     nativeAssetSymbol: publicClient?.chain.nativeCurrency.symbol ?? "native assets",

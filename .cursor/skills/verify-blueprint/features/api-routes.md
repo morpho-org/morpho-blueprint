@@ -10,6 +10,7 @@ app also serves `robots.txt`, `sitemap.xml` and a web manifest.
   `Origin` and rejects unconfigured chains.
 - `api-account` serves vault positions, market positions, rewards and OFAC status for an address,
   and answers 400 for an invalid one.
+- `api-withdrawable-assets` serves the most a vault can pay out right now.
 - `api-country` returns the visitor's country from Vercel's header.
 - `api-csp-report` accepts CSP violation reports.
 - `site-files` serves `robots.txt`, `sitemap.xml` and `manifest.webmanifest`.
@@ -32,6 +33,9 @@ Preconditions:
   assets are above zero; `market-positions` answers 200 with markets on every
   configured chain; `rewards` answers 200 JSON; `is-ofac-sanctioned`
   answers `false`; `/api/account/zzz/rewards` answers 400.
+- **Withdrawable assets.** `GET /api/vault/<chain>/<vault>/withdrawable-assets` answers 200 with the
+  vault's `withdrawable_assets` on Core REST, for one vault V1 and one V2. The withdraw form refuses
+  amounts above it, and sets no limit when the route fails.
 - **Country.** `GET /api/country` with `x-vercel-ip-country: FR` answers `"FR"`.
 - **CSP.** `POST /api/csp-report` with a legacy `csp-report` body answers 200.
 - **Site files.** `robots.txt` disallows `/api/`, `sitemap.xml` lists `/earn`, the manifest is

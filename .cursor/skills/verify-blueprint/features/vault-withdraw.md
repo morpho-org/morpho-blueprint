@@ -40,4 +40,7 @@ Preconditions:
   not from the chain: the on-chain check has confirmed the position, so a disabled tab means that
   route failed or Core REST lags the chain. Check the route before blaming the build.
 - The same RPC batch limits as `vault-deposit` apply.
+- `Available` and `Max` stop at what the vault can pay out right now, and a larger amount shows
+  `Amount exceeds available liquidity.` Spark USDC usually holds far more than the watch address, so
+  this journey doesn't reach that limit: `test/unit/vault-withdraw-form.test.ts` does.
 - Never choose the dialog's `Withdraw` button.
