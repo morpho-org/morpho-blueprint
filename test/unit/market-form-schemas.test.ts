@@ -159,7 +159,11 @@ describe("Market Form Schema Tests", () => {
     });
 
     it("counts existing debt and collateral at the health limit", () => {
-      const market = createMockMarket({ collateralPrice: COLLATERAL_PRICE, lltv: LLTV_FOR_80_PERCENT_LIMIT });
+      const market = createMockMarket({
+        collateralPrice: COLLATERAL_PRICE,
+        lltv: LLTV_FOR_80_PERCENT_LIMIT,
+        availableToBorrow: parseUnits("1400.000001", 6), // Existing debt must not count against liquidity.
+      });
       const position = createMockPositionWithCollateral({
         walletLoanBalance: 0n,
         walletCollateralBalance: parseUnits("10", 18),
@@ -167,10 +171,15 @@ describe("Market Form Schema Tests", () => {
         positionBorrowed: parseUnits("1000", 6),
       });
       const schema = createMarketSupplyCollateralAndBorrowFormSchema(market, position);
-      const input = { supplyCollateralAmount: "1", isMaxSupplyCollateral: false };
+      const withSupply = { supplyCollateralAmount: "0.5", isMaxSupplyCollateral: false };
+      const withoutSupply = { supplyCollateralAmount: "0", isMaxSupplyCollateral: false };
 
-      expect(issueMessages(schema.safeParse({ ...input, borrowAmount: "2200" }))).toEqual([]);
-      expect(issueMessages(schema.safeParse({ ...input, borrowAmount: "2200.000001" }))).toEqual([
+      expect(issueMessages(schema.safeParse({ ...withSupply, borrowAmount: "1400" }))).toEqual([]);
+      expect(issueMessages(schema.safeParse({ ...withSupply, borrowAmount: "1400.000001" }))).toEqual([
+        "Causes unhealthy position.",
+      ]);
+      expect(issueMessages(schema.safeParse({ ...withoutSupply, borrowAmount: "600" }))).toEqual([]);
+      expect(issueMessages(schema.safeParse({ ...withoutSupply, borrowAmount: "600.000001" }))).toEqual([
         "Causes unhealthy position.",
       ]);
     });
@@ -270,6 +279,26 @@ describe("Market Form Schema Tests", () => {
       expect(issueMessages(schema.safeParse({ ...input, repayAmount: "399.999999" }))).toEqual([
         "Causes unhealthy position.",
       ]);
+    });
+
+    it("counts a repayment and a withdrawal together, and caps both at the position", () => {
+      const market = createMockMarket({ collateralPrice: COLLATERAL_PRICE, lltv: LLTV_FOR_80_PERCENT_LIMIT });
+      const position = createMockPositionWithCollateral({
+        walletLoanBalance: parseUnits("10000", 6),
+        walletCollateralBalance: 0n,
+        positionCollateral: parseUnits("2", 18),
+        positionBorrowed: parseUnits("1200", 6),
+      });
+      const schema = createMarketRepayAndWithdrawCollateralFormSchema(market, position);
+      const messages = (repayAmount: string, withdrawCollateralAmount: string) =>
+        issueMessages(schema.safeParse({ repayAmount, isMaxRepay: false, withdrawCollateralAmount }));
+
+      expect(messages("400", "1.5")).toEqual([]);
+      expect(messages("400", "1.500000000000000001")).toEqual(["Causes unhealthy position."]);
+
+      expect(messages("1200", "2")).toEqual([]);
+      expect(messages("1200.000001", "0")).toEqual(["Exceeds position."]);
+      expect(messages("1200", "2.000000000000000001")).toEqual(["Exceeds collateral balance."]);
     });
 
     it("should require at least one amount", () => {
