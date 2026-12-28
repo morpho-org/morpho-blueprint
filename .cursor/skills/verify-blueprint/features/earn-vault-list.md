@@ -22,7 +22,8 @@ Preconditions:
 
 - **Landing.** Open `/`. The URL becomes `/earn`, the `Earn` heading shows, the table lists at
   least two vault links, and `Total supplied` is at least the sum of the first page's
-  `Total Deposits`.
+  `Total Deposits`. It is also within 1% of the sum, over the rows of every page, of Core REST's
+  `total_assets` times the asset's price, so a total that is too high fails too.
 - **Chain filter.** Choose `All Chains`, then the `Base` option, then press Escape. The URL gains
   `chains=Base`, every row subtitle ends in `• Base`, and the rows, over all pages, are exactly the
   Base rows of the unfiltered table.
@@ -35,6 +36,8 @@ Preconditions:
 
 - `/earn` is prerendered at build time and revalidated every minute, so its numbers can lag the API
   by a minute.
+- `Total supplied` also counts vaults the config hides (`isHidden`), which the table leaves out. None
+  is hidden today; hiding one makes the total look too high.
 - The filter applies on selection. `Apply` (which only closes the list) and `Reset` render in the
   desktop popover and the mobile drawer alike.
 - If the config drops the Base Spark USDC vault, the open-vault step fails; update the journey and

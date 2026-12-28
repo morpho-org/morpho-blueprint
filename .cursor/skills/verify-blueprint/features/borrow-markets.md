@@ -21,7 +21,9 @@ Preconditions:
 - `doctor` passes.
 
 - **Open.** On `/earn`, choose the header's `Borrow` link. The URL is `/borrow`, the `Borrow`
-  heading shows, the table has market links and `Total borrowed` shows a non-zero dollar amount.
+  heading shows, the table has market links and `Total borrowed` is within 1% of the sum, over the
+  rows of every page, of Core REST's `total_borrow_assets` times the loan token's price. It fails
+  when it is too low or too high.
 - **Chain filter.** Choose `All Chains`, then `Base`, then press Escape. The URL gains
   `chains=Base`, every row links to `/borrow/8453/...`, and the rows, over all pages, are exactly the
   Base rows of the unfiltered table.
@@ -32,4 +34,5 @@ Preconditions:
 - The table lists only markets the configured vaults allocate to, so it changes when curators
   reallocate. That market list is cached for a day (`getSupportedMarketIds`), so a reallocation can
   take up to a day to show.
+- The total check reads Core REST twice per market, about 200 reads and 8 seconds for 95 markets.
 - `/borrow` is prerendered and revalidated every minute.
