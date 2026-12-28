@@ -164,7 +164,7 @@ async function marketBorrowsUsd(api, { chainId, id }, loanTokens) {
   return (Number(state.total_borrow_assets) / 10 ** token.decimals) * price;
 }
 
-// The vaults src/config/index.ts lists and does not hide, read from its syntax tree: the file imports
+// The vaults src/config/index.ts lists, read from its syntax tree: the file imports
 // React components, so Node cannot run it. An entry this cannot read fails, never goes unchecked.
 function configuredVaults() {
   const require = createRequire(import.meta.url);
@@ -186,11 +186,15 @@ function configuredVaults() {
     const chainId =
       name && (chains[name] ?? require(path.join(path.dirname(file), "custom-chains", `${name}.ts`))[name])?.id;
     expect(chainId && entry.initializer?.elements, `cannot read supportedVaults entry ${entry.getText().slice(0, 60)}`);
-    return entry.initializer.elements.flatMap((vault) => {
+    return entry.initializer.elements.map((vault) => {
       const address = vault.properties && /0x[0-9a-fA-F]{40}/.exec(prop(vault, "address")?.getText())?.[0];
       const protocol = vault.properties && /\.MorphoV([12])$/.exec(prop(vault, "protocol")?.getText())?.[1];
-      expect(address && protocol, `cannot read the configured vault ${vault.getText().slice(0, 100)}`);
-      return prop(vault, "isHidden")?.getText() === "true" ? [] : [{ chainId, address, version: `v${protocol}` }];
+      const isHidden = vault.properties && (prop(vault, "isHidden")?.getText() ?? "false");
+      expect(
+        address && protocol && /^(true|false)$/.test(isHidden),
+        `cannot read the configured vault ${vault.getText().slice(0, 100)}`,
+      );
+      return { chainId, address, version: `v${protocol}`, isHidden: isHidden === "true" };
     });
   });
 }
@@ -209,7 +213,8 @@ async function vaultMarkets(api, { chainId, address, version }) {
   return [...usable.map((cap) => cap.market_id), ...(await Promise.all(inner)).flat()];
 }
 
-// Every market with collateral that a configured vault can hold, as its Borrow row links it.
+// Every market with collateral that a configured vault can hold, as its Borrow row links it. Borrow lists
+// a hidden vault's markets too.
 async function expectedMarketLinks(api, listed) {
   const vaults = configuredVaults();
   const markets = await Promise.all(
@@ -524,7 +529,7 @@ async function earnVaultList(t) {
       );
       links = await allRowLinks(page, rows);
       const configured = expectListed(
-        configuredVaults().map(({ chainId, address }) => `/earn/${chainId}/${address}`),
+        configuredVaults().flatMap((vault) => (vault.isHidden ? [] : [`/earn/${vault.chainId}/${vault.address}`])),
         links,
         "vaults src/config/index.ts lists",
       );
