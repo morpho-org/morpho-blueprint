@@ -31,3 +31,9 @@ Preconditions:
 - The market id is random on every run because Next caches rendered pages by URL: with a fixed id, a page
   rendered earlier could answer instead.
 - `Return Home` links to `/`, which redirects to `/earn`.
+- A passing run logs about 14 console errors, and none is an app bug (checked 2026-12-28):
+  - 6 are the 404 answers the journey asks for.
+  - 7 are `ERR_SSL_PROTOCOL_ERROR`, and one is the `Failed to fetch RSC payload` that follows. Next preloads
+    `Return Home`, and the CSP's `upgrade-insecure-requests` turns the redirect to `/earn` into https, which
+    the local http server does not speak. The click falls back to a full page load. Production is on https
+    and does not log them.

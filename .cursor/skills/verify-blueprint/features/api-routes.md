@@ -34,8 +34,9 @@ Preconditions:
   configured chain; `rewards` answers 200 JSON; `is-ofac-sanctioned`
   answers `false`; `/api/account/zzz/rewards` answers 400.
 - **Withdrawable assets.** `GET /api/vault/<chain>/<vault>/withdrawable-assets` answers 200 with the
-  vault's `withdrawable_assets` on Core REST, for one vault V1 and one V2. The withdraw form refuses
-  amounts above it, and sets no limit when the route fails.
+  vault's `withdrawable_assets` on Core REST, within 1% of that figure, for one vault V1 and one V2.
+  When they differ by more, both are read once more, since a withdrawal can land between the reads.
+  The withdraw form refuses amounts above it, and sets no limit when the route fails.
 - **Country.** `GET /api/country` with `x-vercel-ip-country: FR` answers `"FR"`.
 - **CSP.** `POST /api/csp-report` with a legacy `csp-report` body answers 200.
 - **Site files.** `robots.txt` disallows `/api/`, `sitemap.xml` lists `/earn`, the manifest is
