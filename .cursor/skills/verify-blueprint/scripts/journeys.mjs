@@ -268,13 +268,16 @@ const PAGE_MAX_AGE = 7 * 60_000;
 // Available liquidity on a page of a USDC vault against the withdrawable_assets of its Core REST /state.
 // It can move by millions while the page is cached, so a difference counts only once the page has refreshed.
 async function checkLiquidity(t, { chainId, address }, stateRoute) {
+  let first;
   for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
     const shown = usd(await waitForText(t.page.getByRole("button", { name: /^Available liquidity/ }), /\$\d/));
     const [state, price] = await Promise.all([coreRest(t.api, stateRoute), tokenPrice(t.api, chainId, MAINNET_USDC)]);
     const toUsd = (assets) => (Number(assets) / 1e6) * price;
     const withdrawable = toUsd(state.withdrawable_assets);
     // Withdrawals and borrows move liquidity by a share of the vault, so the tolerance is one too.
-    if (Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * toUsd(state.total_assets)) return shown;
+    if (Math.abs(parseAmount(shown) - withdrawable) <= DEPOSITS_TOLERANCE * toUsd(state.total_assets))
+      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    first ??= shown;
     expect(
       Date.now() < deadline,
       `Available liquidity ${shown} is not Core REST's withdrawable_assets x price (${formatUsd(withdrawable)}), even after the page refreshed`,
