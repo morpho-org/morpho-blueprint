@@ -290,27 +290,28 @@ async function checkLiquidity(t, { chainId, address }, stateRoute) {
   }
 }
 
-// Available to Borrow against Core REST's /liquidity. The app adds what the Public Allocator can move in only when it
-// has a vault to take it from. That can dwarf the market, so a price that moved by 0.01% while the page was cached is
-// more than `slack`: as above, a difference counts only once the page has refreshed.
+// Available to Borrow against Core REST's /liquidity, with what the Public Allocator can move in when it has a vault to
+// take it from. That can dwarf the market, so a price that moved by 0.01% while the page was cached is more than
+// `slack`: as above, a difference counts only once the page has refreshed.
 async function checkAvailableToBorrow(t, { chainId, id, loanToken, decimals }, slack) {
+  const market = `/v0/blue/markets/${chainId}:${id}`;
   let first;
   for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
     const metric = t.page.getByRole("button", { name: /^Available to Borrow/ }).first();
     const shown = usd(await waitForText(metric, /\$\d/));
-    const [liquidity, price] = await Promise.all([
-      coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/liquidity`),
+    const [liquidity, vaults, price] = await Promise.all([
+      coreRest(t.api, `${market}/liquidity`),
+      coreRest(t.api, `${market}/public-allocator-vaults`).catch(nullIfMissing),
       tokenPrice(t.api, chainId, loanToken),
     ]);
-    const [alone, reallocated] = [0, Number(liquidity.reallocatable_liquidity ?? 0)].map(
-      (extra) => ((Number(liquidity.market_liquidity) + extra) / 10 ** decimals) * price,
-    );
-    if ([alone, reallocated].some((expected) => Math.abs(parseAmount(shown) - expected) <= slack + roundingOf(shown)))
+    const movedIn = vaults?.length ? Number(liquidity.reallocatable_liquidity ?? 0) : 0;
+    const expected = ((Number(liquidity.market_liquidity) + movedIn) / 10 ** decimals) * price;
+    if (Math.abs(parseAmount(shown) - expected) <= slack + roundingOf(shown))
       return first ? `${shown} (${first} before the page refreshed)` : shown;
     first ??= shown;
     expect(
       Date.now() < deadline,
-      `Available to Borrow ${shown} is neither Core REST's ${formatUsd(alone)} nor the ${formatUsd(reallocated)} with what the Public Allocator can move in, even after the page refreshed`,
+      `Available to Borrow ${shown} is not Core REST's ${formatUsd(expected)}, even after the page refreshed`,
     );
     await openFresh(t, `/borrow/${chainId}/${id}`);
   }
@@ -754,10 +755,11 @@ async function vaultPage(t) {
           `the Total Supplied to ${id} is ${supplied}, Core REST has ${formatUsd(toUsd(allocation.supply_assets))}`,
         );
         // All three come from one read, so only their rounding can separate them. Past its cap, a market shows "$-".
-        const left = Math.abs(parseAmount(cap) - parseAmount(supplied));
+        const left = parseAmount(cap) - parseAmount(supplied);
+        const shownLeft = parseAmount(remaining) * (remaining.includes("-") ? -1 : 1);
         const rounding = [cap, supplied, remaining].reduce((sum, figure) => sum + roundingOf(figure), 0);
         expect(
-          Math.abs(parseAmount(remaining) - left) <= rounding,
+          Math.abs(shownLeft - left) <= rounding,
           `the Remaining Capacity of ${id} is ${remaining}, but ${cap} less ${supplied} leaves ${formatUsd(left)}`,
         );
         read.push(`${cap} - ${supplied} = ${remaining}`);

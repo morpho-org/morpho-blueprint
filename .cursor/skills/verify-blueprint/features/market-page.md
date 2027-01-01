@@ -24,8 +24,8 @@ Preconditions:
 
 - **Open.** On `/borrow`, choose the first row. The URL is `/borrow/<chainId>/<64-hex id>`.
 - **Read.** Four figures match Core REST's reads of the same market: `Total Supply` within 1%,
-  `Available to Borrow` the market's own liquidity, or that plus what the Public Allocator can move in,
-  to 1% of the market's supply plus the figure's own rounding, `Net Rate (1d)` within 0.1 point of the 24h borrow average, and `LLTV`.
+  `Available to Borrow` the market's own liquidity, plus what the Public Allocator can move in when
+  `/public-allocator-vaults` lists a vault to take it from, to 1% of the market's supply plus the figure's own rounding, `Net Rate (1d)` within 0.1 point of the 24h borrow average, and `LLTV`.
   `Interest Rate Model` and `Vault Allocation` show.
 - **Form.** The `Borrow` tab panel has at least two inputs (collateral and borrow).
 - **Proof.** Screenshot `01-market-page.png`.
