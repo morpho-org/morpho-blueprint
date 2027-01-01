@@ -290,6 +290,32 @@ async function checkLiquidity(t, { chainId, address }, stateRoute) {
   }
 }
 
+// Available to Borrow against Core REST's /liquidity. The app adds what the Public Allocator can move in only when it
+// has a vault to take it from. That can dwarf the market, so a price that moved by 0.01% while the page was cached is
+// more than `slack`: as above, a difference counts only once the page has refreshed.
+async function checkAvailableToBorrow(t, { chainId, id, loanToken, decimals }, slack) {
+  let first;
+  for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
+    const metric = t.page.getByRole("button", { name: /^Available to Borrow/ }).first();
+    const shown = usd(await waitForText(metric, /\$\d/));
+    const [liquidity, price] = await Promise.all([
+      coreRest(t.api, `/v0/blue/markets/${chainId}:${id}/liquidity`),
+      tokenPrice(t.api, chainId, loanToken),
+    ]);
+    const [alone, reallocated] = [0, Number(liquidity.reallocatable_liquidity ?? 0)].map(
+      (extra) => ((Number(liquidity.market_liquidity) + extra) / 10 ** decimals) * price,
+    );
+    if ([alone, reallocated].some((expected) => Math.abs(parseAmount(shown) - expected) <= slack + roundingOf(shown)))
+      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    first ??= shown;
+    expect(
+      Date.now() < deadline,
+      `Available to Borrow ${shown} is neither Core REST's ${formatUsd(alone)} nor the ${formatUsd(reallocated)} with what the Public Allocator can move in, even after the page refreshed`,
+    );
+    await openFresh(t, `/borrow/${chainId}/${id}`);
+  }
+}
+
 async function checkTotalDeposits(api, vault, shown) {
   expect(shown, "no Total Deposits figure to check");
   const expected = await vaultDepositsUsd(api, vault);
@@ -1225,8 +1251,8 @@ async function marketPage(t) {
       const [chainId, id] = page.url().split("/").slice(-2);
       const market = `/v0/blue/markets/${chainId}:${id}`;
       await openFresh(t, `/borrow/${chainId}/${id}`);
-      const [root, state, liquidity, averages] = await Promise.all(
-        ["", "/state", "/liquidity", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
+      const [root, state, averages] = await Promise.all(
+        ["", "/state", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
       );
       const [token, price] = await Promise.all([
         coreRest(t.api, `/v0/tokens/${chainId}:${root.loan_token}`),
@@ -1239,16 +1265,10 @@ async function marketPage(t) {
         near(parseAmount(supply), toUsd(state.total_supply_assets)),
         `Total Supply ${supply} is not Core REST's ${formatUsd(toUsd(state.total_supply_assets))}`,
       );
-      // The app adds what the Public Allocator can move in only when it has a vault to take it from.
-      const available = await metric(/^Available to Borrow/);
-      const [alone, reallocated] = [0, liquidity.reallocatable_liquidity].map(
-        (extra) => toUsd(liquidity.market_liquidity) + toUsd(extra),
-      );
-      // What the allocator brings can dwarf the market's supply, so the figure's own rounding comes on top.
-      const slack = DEPOSITS_TOLERANCE * toUsd(state.total_supply_assets) + roundingOf(available);
-      expect(
-        [alone, reallocated].some((expected) => Math.abs(parseAmount(available) - expected) <= slack),
-        `Available to Borrow ${available} is neither Core REST's ${formatUsd(alone)} nor the ${formatUsd(reallocated)} with what the Public Allocator can move in`,
+      const available = await checkAvailableToBorrow(
+        t,
+        { chainId, id, loanToken: root.loan_token, decimals: token.decimals },
+        DEPOSITS_TOLERANCE * toUsd(state.total_supply_assets),
       );
       const rate = await checkRate(
         page.getByRole("button", { name: /^Net Rate \(1d\)/ }).first(),

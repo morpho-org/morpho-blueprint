@@ -36,6 +36,9 @@ Preconditions:
   market: it reads the expected figures for the one it opened.
 - The Public Allocator can bring $1M to a market that holds $172, and the page rounds $999,7xx to $10. Without the
   rounding, 1% of that supply ($1.72) fails a correct figure.
+- The loan token's price also moves while the page is cached, by about $30 to $60 on that $1M. When the figure differs
+  from Core REST, the step reloads the page for up to 7 minutes and fails only if they still differ, so a wrong figure
+  takes that long to fail.
 - When the market has Merkl rewards (a sparkles icon beside the rate), the shown rate includes them
   and Core REST does not, so the journey only checks that it is not zero.
 - Borrowing up to Review needs a wallet holding the market's collateral and is not driven yet.
