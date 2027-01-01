@@ -36,12 +36,14 @@ const VERCEL_ONLY = [/\/_vercel\/insights\//, /\/_vercel\/speed-insights\//];
 const flat = (text) => text.replace(/\s+/g, " ").trim();
 // NumberFlow exposes each digit separately, so "$1.2M" reads "$ 1 . 2 M".
 const digits = (text) => text.replace(/(?<=[\d$.,]) (?=[\d.,%KMB])/g, "");
+const SCALES = { K: 1e3, M: 1e6, B: 1e9 };
 function parseAmount(text) {
   const match = /([\d.,]+)\s*([KMB])?/.exec(digits(text));
   if (!match) return null;
-  const scale = { K: 1e3, M: 1e6, B: 1e9 }[match[2]] ?? 1;
-  return Number(match[1].replace(/,/g, "")) * scale;
+  return Number(match[1].replace(/,/g, "")) * (SCALES[match[2]] ?? 1);
 }
+// How far a figure shown with two decimals can be from its value: $999.78K stands for $5 either way. A cent at least.
+const roundingOf = (shown) => Math.max(0.005 * (SCALES[shown.at(-1)] ?? 1), 0.01);
 // Two decimals exactly: under 10K, a table cell's "$3,273.26 3,273.88" loses the space between its figures.
 const usd = (text) => /\$[\d,]+\.\d{2}[KMB]?/.exec(digits(text))?.[0] ?? null;
 const NONZERO_USD = /\$(?:0\.\d*[1-9]|[1-9])/;
@@ -288,6 +290,33 @@ async function checkLiquidity(t, { chainId, address }, stateRoute) {
   }
 }
 
+// Available to Borrow against Core REST's /liquidity, with what the Public Allocator can move in when it has a vault to
+// take it from. That can dwarf the market, so a price that moved by 0.01% while the page was cached is more than
+// `slack`: as above, a difference counts only once the page has refreshed.
+async function checkAvailableToBorrow(t, { chainId, id, loanToken, decimals }, slack) {
+  const market = `/v0/blue/markets/${chainId}:${id}`;
+  let first;
+  for (const deadline = Date.now() + PAGE_MAX_AGE; ; await t.page.waitForTimeout(10_000)) {
+    const metric = t.page.getByRole("button", { name: /^Available to Borrow/ }).first();
+    const shown = usd(await waitForText(metric, /\$\d/));
+    const [liquidity, vaults, price] = await Promise.all([
+      coreRest(t.api, `${market}/liquidity`),
+      coreRest(t.api, `${market}/public-allocator-vaults`).catch(nullIfMissing),
+      tokenPrice(t.api, chainId, loanToken),
+    ]);
+    const movedIn = vaults?.length ? Number(liquidity.reallocatable_liquidity ?? 0) : 0;
+    const expected = ((Number(liquidity.market_liquidity) + movedIn) / 10 ** decimals) * price;
+    if (Math.abs(parseAmount(shown) - expected) <= slack + roundingOf(shown))
+      return first ? `${shown} (${first} before the page refreshed)` : shown;
+    first ??= shown;
+    expect(
+      Date.now() < deadline,
+      `Available to Borrow ${shown} is not Core REST's ${formatUsd(expected)}, even after the page refreshed`,
+    );
+    await openFresh(t, `/borrow/${chainId}/${id}`);
+  }
+}
+
 async function checkTotalDeposits(api, vault, shown) {
   expect(shown, "no Total Deposits figure to check");
   const expected = await vaultDepositsUsd(api, vault);
@@ -317,6 +346,19 @@ async function checkRate(metric, native) {
     `the shown rate is ${shown}%, Core REST has ${(native * 100).toFixed(2)}%${rewards ? " before rewards" : ""}`,
   );
   return `${shown}%`;
+}
+
+// The fees under Vault Info against Core REST's, in percent, to the two decimals shown.
+async function checkFees(page, fees) {
+  const shown = {};
+  for (const [label, expected] of Object.entries(fees)) {
+    const metric = await present(page.getByRole("button", { name: new RegExp(`^${label}`) }), `"${label}" metric`);
+    await metric.scrollIntoViewIfNeeded();
+    const [, fee] = /([\d.]+)%/.exec(await waitForText(metric, /\d%/));
+    expect(Math.abs(Number(fee) - expected) <= 0.011, `${label} is ${fee}%, Core REST has ${expected.toFixed(2)}%`);
+    shown[label] = `${fee}%`;
+  }
+  return shown;
 }
 
 // Before a page's figures are compared with live reads. Next answers an expired page once more from its
@@ -622,9 +664,13 @@ async function earnVaultList(t) {
   await t.shot("vault-opened");
 }
 
+// The Core REST average behind each range of the APY chart. All is the range the chart opens on, so it comes last.
+const APY_LOOKBACKS = { "1M": "thirty_days", "1W": "seven_days", "3M": "ninety_days", All: "inception" };
+
 async function vaultPage(t) {
   const { page } = t;
   const main = page.locator("main");
+  let total = 0;
   await t.step(
     "Open a vault page",
     "/earn/1/<Steakhouse USDC> shows its header and key metrics, and they match Core REST",
@@ -636,6 +682,7 @@ async function vaultPage(t) {
       const deposits = await waitForText(page.getByRole("button", { name: /^Total deposits/ }), /\$\d/);
       const total_deposits = usd(deposits.replace(/^Total deposits/, ""));
       const evidence = await checkTotalDeposits(t.api, STEAKHOUSE_USDC, total_deposits);
+      total = parseAmount(total_deposits);
       const { apy } = await coreRest(t.api, `${VAULT}/apy-averages?lookback=one_day`);
       return {
         total_deposits,
@@ -672,6 +719,57 @@ async function vaultPage(t) {
     },
   );
   await t.shot("vault-page");
+  await t.step(
+    "Read the supply caps",
+    "each market's Total Supply tooltip shows the cap and the supply Core REST has, and the difference as what remains",
+    async () => {
+      const [{ allocations }, price] = await Promise.all([
+        coreRest(t.api, `${VAULT}/allocations`),
+        tokenPrice(t.api, STEAKHOUSE_USDC.chainId, MAINNET_USDC),
+      ]);
+      const toUsd = (raw) => (Number(raw) / 1e6) * price;
+      const tooltip = page.getByRole("tooltip");
+      const read = [];
+      for (const row of await main.locator('a[href^="/borrow/1/"]').all()) {
+        const id = (await row.getAttribute("href")).split("/").at(-1);
+        const allocation = allocations.find(({ market_id }) => market_id === id);
+        // A cap of 0 reads "None".
+        if (!allocation || allocation.supply_cap === "0") continue;
+        // The tooltip closes on the second move outside it: the first could be heading for its content.
+        await page.mouse.move(0, 0, { steps: 2 });
+        await tooltip.waitFor({ state: "detached" });
+        await row.getByRole("button").filter({ hasText: "$" }).hover();
+        const text = flat(await tooltip.textContent());
+        const [cap, supplied, remaining] = ["Supply Cap", "Total Supplied", "Remaining Capacity"].map((label) => {
+          const figure = new RegExp(`${label}\\s*(<?\\$-?[\\d,.]+[KMB]?)`).exec(text)?.[1];
+          expect(figure, `the tooltip of ${id} shows no ${label}: "${text}"`);
+          return figure;
+        });
+        expect(
+          near(parseAmount(cap), toUsd(allocation.supply_cap)),
+          `the Supply Cap of ${id} is ${cap}, Core REST has ${formatUsd(toUsd(allocation.supply_cap))}`,
+        );
+        // Reallocations move assets between markets, so this tolerance is a share of the vault.
+        expect(
+          Math.abs(parseAmount(supplied) - toUsd(allocation.supply_assets)) <= DEPOSITS_TOLERANCE * total,
+          `the Total Supplied to ${id} is ${supplied}, Core REST has ${formatUsd(toUsd(allocation.supply_assets))}`,
+        );
+        // All three come from one read, so only their rounding can separate them. Past its cap, a market shows "$-".
+        const left = parseAmount(cap) - parseAmount(supplied);
+        const shownLeft = parseAmount(remaining) * (remaining.includes("-") ? -1 : 1);
+        const rounding = [cap, supplied, remaining].reduce((sum, figure) => sum + roundingOf(figure), 0);
+        expect(
+          Math.abs(shownLeft - left) <= rounding,
+          `the Remaining Capacity of ${id} is ${remaining}, but ${cap} less ${supplied} leaves ${formatUsd(left)}`,
+        );
+        read.push(`${cap} - ${supplied} = ${remaining}`);
+      }
+      expect(read.length > 0, "no market in the exposure table has a supply cap");
+      return `${read.length} markets: ${read.join(", ")}`;
+    },
+  );
+  await t.shot("vault-supply-cap");
+  await page.mouse.move(0, 0, { steps: 2 });
   await t.step("Change the chart range", "choose 1M on the Deposits chart; its x axis redraws", async () => {
     const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "Deposits" }) });
     const chart = card.getByRole("application");
@@ -688,6 +786,28 @@ async function vaultPage(t) {
     return `x axis "${before.slice(0, 50)}" -> "${after.slice(0, 50)}"`;
   });
   await t.shot("vault-chart-1m");
+  await t.step("Change the APY range", "on each range, the APY chart's Avg is Core REST's for that range", async () => {
+    const card = page.locator("article").filter({ has: page.getByRole("heading", { name: "APY", exact: true }) });
+    const averages = {};
+    for (const [range, lookback] of Object.entries(APY_LOOKBACKS)) {
+      const { apy } = await coreRest(t.api, `${VAULT}/apy-averages?lookback=${lookback}`);
+      await card.getByRole("button", { name: range, exact: true }).click();
+      let shown = null;
+      // The line redraws after the click. Averages over a week or more barely move while the page is cached.
+      const matches = () => shown !== null && Math.abs(Number(shown) - apy * 100) <= 0.05;
+      for (const deadline = Date.now() + 10_000; !matches() && Date.now() < deadline; await page.waitForTimeout(250))
+        shown = /Avg (-?[\d.]+)%/.exec(flat(await card.textContent()))?.[1] ?? null;
+      expect(matches(), `on ${range} the chart's Avg is ${shown}%, Core REST has ${(apy * 100).toFixed(2)}%`);
+      averages[range] = `${shown}%`;
+    }
+    return averages;
+  });
+  await t.shot("vault-apy-average");
+  await t.step("Read the fee", "Performance Fee is the one Core REST has", async () => {
+    const { fee_wad } = await coreRest(t.api, VAULT);
+    return checkFees(page, { "Performance Fee": Number(fee_wad ?? 0) / 1e16 });
+  });
+  await t.shot("vault-fee");
   await t.step("Follow an allocated market", "click the first exposure row; its market page opens", async () => {
     await main.locator('a[href^="/borrow/1/"]').first().click();
     await page.waitForURL(/\/borrow\/1\/0x[0-9a-f]{64}$/);
@@ -810,17 +930,10 @@ async function vaultV2Page(t) {
   await t.step("Read the fees", "Performance Fee and Management Fee are the ones Core REST has", async () => {
     const { performance_fee_wad, management_fee_wad } = await coreRest(t.api, `/v0/vaults-v2/${id}`);
     // Core REST serves null for a fee never set, and the management fee as its on-chain rate per second.
-    const fees = {
+    return checkFees(page, {
       "Performance Fee": Number(performance_fee_wad ?? 0) / 1e16,
       "Management Fee": (Number(management_fee_wad ?? 0) * 365 * 24 * 3600) / 1e16,
-    };
-    for (const [label, expected] of Object.entries(fees)) {
-      const text = await waitForText(await metric(label), /\d%/);
-      const [, fee] = /([\d.]+)%/.exec(text);
-      expect(Math.abs(Number(fee) - expected) <= 0.011, `${label} is ${fee}%, Core REST has ${expected.toFixed(2)}%`);
-      fees[label] = `${fee}%`;
-    }
-    return fees;
+    });
   });
   await t.shot("vault-v2-fees");
 }
@@ -1140,8 +1253,8 @@ async function marketPage(t) {
       const [chainId, id] = page.url().split("/").slice(-2);
       const market = `/v0/blue/markets/${chainId}:${id}`;
       await openFresh(t, `/borrow/${chainId}/${id}`);
-      const [root, state, liquidity, averages] = await Promise.all(
-        ["", "/state", "/liquidity", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
+      const [root, state, averages] = await Promise.all(
+        ["", "/state", "/apy-averages"].map((route) => coreRest(t.api, `${market}${route}`)),
       );
       const [token, price] = await Promise.all([
         coreRest(t.api, `/v0/tokens/${chainId}:${root.loan_token}`),
@@ -1154,15 +1267,10 @@ async function marketPage(t) {
         near(parseAmount(supply), toUsd(state.total_supply_assets)),
         `Total Supply ${supply} is not Core REST's ${formatUsd(toUsd(state.total_supply_assets))}`,
       );
-      // The app adds what the Public Allocator can move in only when it has a vault to take it from.
-      const available = await metric(/^Available to Borrow/);
-      const [low, high] = [0, liquidity.reallocatable_liquidity].map(
-        (extra) => toUsd(liquidity.market_liquidity) + toUsd(extra),
-      );
-      const slack = Math.max(DEPOSITS_TOLERANCE * toUsd(state.total_supply_assets), 0.01);
-      expect(
-        parseAmount(available) >= low - slack && parseAmount(available) <= high + slack,
-        `Available to Borrow ${available} is outside Core REST's ${formatUsd(low)} to ${formatUsd(high)}`,
+      const available = await checkAvailableToBorrow(
+        t,
+        { chainId, id, loanToken: root.loan_token, decimals: token.decimals },
+        DEPOSITS_TOLERANCE * toUsd(state.total_supply_assets),
       );
       const rate = await checkRate(
         page.getByRole("button", { name: /^Net Rate \(1d\)/ }).first(),
