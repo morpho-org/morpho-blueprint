@@ -48,8 +48,8 @@ async function open({ wrapping }: { wrapping: boolean }) {
 describe("VaultSupplyForm low gas warning", () => {
   it.each([
     ["warns at Max", "2.999", true],
-    ["warns 0.0005 below Max", "2.9985", true],
-    ["doesn't warn 0.002 below Max", "2.997", false],
+    ["warns 0.0009 below Max", "2.9981", true],
+    ["doesn't warn 0.0011 below Max", "2.9979", false],
     ["doesn't warn when the wrapped ETH isn't needed", "1", false],
   ])("%s", async (_, amount, warns) => {
     await open({ wrapping: true });

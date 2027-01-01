@@ -135,19 +135,20 @@ describe("Repay form", () => {
   });
 });
 
-describe("LTV preview", () => {
+describe("LTV and available to borrow preview", () => {
   const position = { collateral: weth("1"), debt: usdc("1000"), walletUsdc: usdc("1000"), walletWeth: weth("1") };
 
   it.each([
-    ["Borrow", "Add WETH", "0.25", 0.4],
-    ["Borrow", "Borrow USDC", "500", 0.75],
-    ["Repay", "Repay USDC", "500", 0.25],
-    ["Repay", "Withdraw WETH", "0.2", 0.625],
-  ])("on %s, %s %s moves it from 0.5 to %d", async (tab, input, amount, after) => {
+    ["Borrow", "Add WETH", "0.25", 0.4, 1025],
+    ["Borrow", "Borrow USDC", "500", 0.75, 120],
+    ["Repay", "Repay USDC", "500", 0.25, 1120],
+    ["Repay", "Withdraw WETH", "0.2", 0.625, 296],
+  ])("on %s, %s %s moves them from 0.5 and 620 to %d and %d", async (tab, input, amount, ltv, available) => {
     await open(position);
     await app.click(tab);
     await app.type(input, amount);
 
-    expect(app.figures("LTV / LLTV")).toEqual([0.5, after]);
+    expect(app.figures("LTV / LLTV")).toEqual([0.5, ltv]);
+    expect(app.figures("Available to borrow")).toEqual([620, available]);
   });
 });
